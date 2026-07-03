@@ -783,7 +783,15 @@ export const useCreateThread = (entityType, entityId) => {
   return useMutation({ mutationFn: (data) => client.post('/comments/threads', data).then(r => r.data), onSuccess: () => qc.invalidateQueries(['comment-threads', entityType, entityId]) });
 };
 export const useDocumentFlags = (entityType, entityId) =>
-  useQuery({ queryKey: ['flags', entityType, entityId], queryFn: () => client.get('/flags', { params: { entity_type: entityType, entity_id: entityId } }).then(r => r.data), enabled: !!entityType && !!entityId });
+  useQuery({ queryKey: ['flags', entityType, entityId], queryFn: () => client.get(`/flags/entity/${entityType}/${entityId}`).then(r => r.data), enabled: !!entityType && !!entityId });
+
+// ── Dashboard aggregation (project-wide pending work orders + open flags) ────
+export const usePendingWorkOrders = (projectId) =>
+  useQuery({ queryKey: ['pending-work-orders', projectId], queryFn: () => client.get(`/projects/${projectId}/work-orders/pending`).then(r => r.data), enabled: !!projectId });
+export const useProjectFlags = (projectId) =>
+  useQuery({ queryKey: ['project-flags', projectId], queryFn: () => client.get(`/flags/project/${projectId}`).then(r => r.data), enabled: !!projectId });
+export const useMcpInfo = () =>
+  useQuery({ queryKey: ['mcp-info'], queryFn: () => client.get('/mcp').then(r => r.data), staleTime: Infinity });
 
 // ── Section 16: Tracked Changes ───────────────────────────────────────────────
 export const useTrackedChanges = (entityType, entityId) =>

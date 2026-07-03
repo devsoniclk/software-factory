@@ -68,45 +68,9 @@ export default function TopNav({ onSearchOpen, onMenuClick }) {
       {/* Spacer */}
       <div style={{ flex: 1 }} />
 
-      {/* Right controls */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 14px', flexShrink: 0 }}>
-        {/* Search — desktop: pill with shortcut hint */}
-        {!isMobile ? (
-          <button
-            onClick={onSearchOpen}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 8,
-              height: 30, padding: '0 10px',
-              background: 'var(--color-bg-secondary)',
-              border: '1px solid var(--border)',
-              borderRadius: 7,
-              cursor: 'pointer',
-              color: 'var(--text-tertiary)',
-              fontSize: 12,
-              fontFamily: 'inherit',
-              transition: 'border-color 0.12s',
-              minWidth: 180,
-            }}
-            onMouseEnter={(e) => e.currentTarget.style.borderColor = 'var(--border-emphasized)'}
-            onMouseLeave={(e) => e.currentTarget.style.borderColor = 'var(--border)'}
-          >
-            <Search size={12} strokeWidth={1.5} style={{ flexShrink: 0 }} />
-            <span style={{ flex: 1, textAlign: 'left' }}>Search</span>
-            <div style={{ display: 'flex', gap: 2 }}>
-              {['⌘', 'K'].map((k) => (
-                <kbd key={k} style={{
-                  fontSize: 10, padding: '1px 4px',
-                  background: 'var(--color-bg)',
-                  border: '1px solid var(--border-emphasized)',
-                  borderRadius: 4,
-                  color: 'var(--text-tertiary)',
-                  fontFamily: 'inherit',
-                  lineHeight: 1.6,
-                }}>{k}</kbd>
-              ))}
-            </div>
-          </button>
-        ) : (
+      {/* Right controls — search lives in the sidebar now (desktop); mobile keeps a quick-access icon since the sidebar is hidden behind the hamburger */}
+      {isMobile && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 14px', flexShrink: 0 }}>
           <button
             onClick={onSearchOpen}
             style={{
@@ -118,9 +82,8 @@ export default function TopNav({ onSearchOpen, onMenuClick }) {
           >
             <Search size={18} strokeWidth={1.5} />
           </button>
-        )}
-
-      </div>
+        </div>
+      )}
     </header>
   );
 }

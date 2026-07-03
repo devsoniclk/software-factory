@@ -5,7 +5,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from pydantic import BaseModel
 from backend.models.engine import get_db
-from backend.models.database import CommentThread, Comment, DocumentFlag, Notification, uid, now_iso
+from backend.models.database import (
+    CommentThread, Comment, DocumentFlag, Notification, uid, now_iso,
+    Requirement, Blueprint, WorkOrder, Feedback,
+)
 
 router = APIRouter(prefix="/comments", tags=["comments"])
 
@@ -102,6 +105,23 @@ async def get_flags(entity_type: str, entity_id: str, db: AsyncSession = Depends
     result = await db.execute(
         select(DocumentFlag).where(DocumentFlag.entity_type == entity_type, DocumentFlag.entity_id == entity_id)
     )
+    return [_flag_out(f) for f in result.scalars().all()]
+
+@flag_router.get("/project/{project_id}")
+async def get_project_flags(project_id: str, status: str = Query("open"), db: AsyncSession = Depends(get_db)):
+    """Aggregate open flags across every requirement, blueprint, work order, and feedback item in the project."""
+    req_ids = [r[0] for r in (await db.execute(select(Requirement.id).where(Requirement.project_id == project_id))).all()]
+    bp_ids = [r[0] for r in (await db.execute(select(Blueprint.id).where(Blueprint.project_id == project_id))).all()]
+    wo_ids = [r[0] for r in (await db.execute(select(WorkOrder.id).where(WorkOrder.blueprint_id.in_(bp_ids)))).all()] if bp_ids else []
+    fb_ids = [r[0] for r in (await db.execute(select(Feedback.id).where(Feedback.project_id == project_id))).all()]
+
+    entity_ids = req_ids + bp_ids + wo_ids + fb_ids
+    if not entity_ids:
+        return []
+    q = select(DocumentFlag).where(DocumentFlag.entity_id.in_(entity_ids))
+    if status:
+        q = q.where(DocumentFlag.status == status)
+    result = await db.execute(q.order_by(DocumentFlag.created_at.desc()))
     return [_flag_out(f) for f in result.scalars().all()]
 
 @flag_router.get("/counts")

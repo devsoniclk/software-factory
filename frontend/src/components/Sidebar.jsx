@@ -1,10 +1,10 @@
 import { NavLink, useNavigate, useLocation, useParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  LayoutDashboard, Settings, ChevronDown, X,
+  LayoutDashboard, Settings, ChevronDown, X, Search as SearchIcon,
   FileText, GitBranch, ClipboardList, FlaskConical, MessageSquare,
   Shield, Network, Cpu, Zap, Code2, AlertTriangle, Monitor, Radio,
-  Settings2, Paperclip, Bell, Tags, Search, MessageCircle, BarChart2, Key,
+  Settings2, Paperclip, Bell, Tags, MessageCircle, BarChart2, Key, Mail,
 } from 'lucide-react';
 import { useProjects } from '../api/hooks';
 import { useState, useEffect, useRef } from 'react';
@@ -13,24 +13,34 @@ import { useMobile } from '../hooks/useMobile';
 // Global sections not scoped to a project
 const GLOBAL_SECTIONS = new Set(['audit', 'models', 'tokens', 'search', 'api-keys']);
 
+// Flat top-level items matching the reference IA (Overview, Automations, Artifacts)
+const TOP_ITEMS = [
+  { key: 'hooks',     icon: Zap,       label: 'Automations' },
+  { key: 'artifacts', icon: Paperclip, label: 'Artifacts'    },
+];
+
+// Document-centric modules — the core SDLC pipeline
+const DOCUMENT_ITEMS = [
+  { key: 'requirements', icon: FileText,      label: 'Requirements' },
+  { key: 'blueprints',   icon: GitBranch,     label: 'Blueprints'   },
+  { key: 'work-orders',  icon: ClipboardList, label: 'Work Orders'  },
+  { key: 'feedback',     icon: MessageSquare, label: 'Feedback'     },
+];
+
 const NAV_GROUPS = [
   {
-    key: 'workflow',
-    label: 'Workflow',
+    key: 'more-workflow',
+    label: 'More Workflow',
     items: [
-      { key: 'requirements', icon: FileText,      label: 'Requirements' },
-      { key: 'blueprints',   icon: GitBranch,     label: 'Blueprints'   },
-      { key: 'work-orders',  icon: ClipboardList, label: 'Work Orders'  },
-      { key: 'tests',        icon: FlaskConical,  label: 'Tests'        },
-      { key: 'feedback',     icon: MessageSquare, label: 'Feedback'     },
+      { key: 'tests',       icon: FlaskConical,  label: 'Tests'       },
+      { key: 'graph',       icon: Network,       label: 'Graph'       },
+      { key: 'drift',       icon: AlertTriangle, label: 'Drift Inbox' },
     ],
   },
   {
     key: 'intelligence',
     label: 'Intelligence',
     items: [
-      { key: 'graph',       icon: Network,       label: 'Graph'       },
-      { key: 'drift',       icon: AlertTriangle, label: 'Drift Inbox' },
       { key: 'simulator',   icon: Monitor,       label: 'Simulator'   },
       { key: 'qa-flows',    icon: FlaskConical,  label: 'QA Flows'    },
       { key: 'agent-chat',  icon: MessageCircle, label: 'Agent Chat'  },
@@ -44,8 +54,6 @@ const NAV_GROUPS = [
     label: 'Platform',
     items: [
       { key: 'config',          icon: Settings2, label: 'Config'        },
-      { key: 'hooks',           icon: Zap,       label: 'Hooks'         },
-      { key: 'artifacts',       icon: Paperclip, label: 'Artifacts'     },
       { key: 'notifications',   icon: Bell,      label: 'Notifications' },
       { key: 'feedback-themes', icon: Tags,      label: 'FB Themes'     },
       { key: 'reporting',       icon: BarChart2, label: 'Reporting'     },
@@ -58,15 +66,13 @@ const NAV_GROUPS = [
       { key: 'audit',    icon: Shield,  label: 'Audit'    },
       { key: 'models',   icon: Cpu,     label: 'Models'   },
       { key: 'tokens',   icon: Zap,     label: 'Tokens'   },
-      { key: 'search',   icon: Search,  label: 'Search'   },
       { key: 'api-keys', icon: Key,     label: 'API Keys' },
     ],
   },
 ];
 
-const contextItems = [
-  { to: '/',         icon: LayoutDashboard, label: 'Dashboard', end: true },
-  { to: '/settings', icon: Settings,        label: 'Settings',  end: false },
+const bottomItems = [
+  { to: '/settings', icon: Settings, label: 'Settings', end: false },
 ];
 
 function NavItem({ to, icon: Icon, label, end, disabled }) {
@@ -108,7 +114,7 @@ function NavItem({ to, icon: Icon, label, end, disabled }) {
   );
 }
 
-function NavGroup({ groupKey, label, items, defaultOpen = true }) {
+function NavGroup({ label, items, defaultOpen = false }) {
   const [open, setOpen] = useState(defaultOpen);
 
   return (
@@ -156,7 +162,7 @@ function NavGroup({ groupKey, label, items, defaultOpen = true }) {
   );
 }
 
-export default function Sidebar({ isOpen, onClose }) {
+export default function Sidebar({ isOpen, onClose, onSearchOpen }) {
   const { data: projects } = useProjects();
   const projectList = Array.isArray(projects) ? projects : projects?.items || projects?.projects || [];
   const [projectOpen, setProjectOpen] = useState(false);
@@ -337,23 +343,53 @@ export default function Sidebar({ isOpen, onClose }) {
         </div>
 
         {/* Scrollable nav */}
-        <nav style={{ flex: 1, overflowY: 'auto', padding: '10px 8px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {/* Context items (Dashboard + Settings) */}
+        <nav style={{ flex: 1, overflowY: 'auto', padding: '10px 8px 10px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {/* Search quick-action, matches reference IA */}
+          <button
+            onClick={onSearchOpen}
+            style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+              padding: '7px 10px', borderRadius: 7,
+              background: 'var(--color-bg-secondary)', border: '1px solid var(--border)',
+              cursor: 'pointer', fontFamily: 'inherit', marginBottom: 2,
+            }}
+          >
+            <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text-tertiary)' }}>
+              <SearchIcon size={14} strokeWidth={1.6} /> Search
+            </span>
+            <kbd style={{ fontSize: 10, padding: '1px 5px', background: 'var(--color-bg)', border: '1px solid var(--border-emphasized)', borderRadius: 4, color: 'var(--text-tertiary)', fontFamily: 'inherit' }}>⌘K</kbd>
+          </button>
+
+          {/* Overview + flat top-level items */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 1, marginBottom: 4 }}>
-            {contextItems.map(({ to, icon, label, end }) => (
-              <NavItem key={to} to={to} icon={icon} label={label} end={end} />
-            ))}
+            <NavItem to="/" icon={LayoutDashboard} label="Overview" end />
+            {TOP_ITEMS.map((item) => {
+              const { to, icon, label, disabled } = resolveItem(item);
+              return <NavItem key={item.key} to={to} icon={icon} label={label} disabled={disabled} />;
+            })}
           </div>
 
           <div style={{ height: 1, background: 'var(--border)', margin: '0 2px' }} />
 
-          {/* Grouped nav sections */}
-          {NAV_GROUPS.map((group, gi) => (
+          {/* Document-centric SDLC pipeline */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 1, margin: '4px 0' }}>
+            <div style={{ fontSize: 10, fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.07em', padding: '2px 10px 4px' }}>
+              Project
+            </div>
+            {DOCUMENT_ITEMS.map((item) => {
+              const { to, icon, label, disabled } = resolveItem(item);
+              return <NavItem key={item.key} to={to} icon={icon} label={label} disabled={disabled} />;
+            })}
+          </div>
+
+          <div style={{ height: 1, background: 'var(--border)', margin: '0 2px' }} />
+
+          {/* Grouped nav sections (collapsed by default, matching reference density) */}
+          {NAV_GROUPS.map((group) => (
             <NavGroup
               key={group.key}
-              groupKey={group.key}
               label={group.label}
-              defaultOpen={gi < 2}
+              defaultOpen={false}
               items={group.items.map((item) => {
                 const { to, icon, label, disabled } = resolveItem(item);
                 return <NavItem key={item.key} to={to} icon={icon} label={label} disabled={disabled} />;
@@ -361,6 +397,25 @@ export default function Sidebar({ isOpen, onClose }) {
             />
           ))}
         </nav>
+
+        {/* Bottom-anchored items: Settings + Contact Support */}
+        <div style={{ padding: '8px', borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 1, flexShrink: 0 }}>
+          {bottomItems.map(({ to, icon, label, end }) => (
+            <NavItem key={to} to={to} icon={icon} label={label} end={end} />
+          ))}
+          <a
+            href="mailto:support@softwarefactory.dev"
+            style={{
+              display: 'flex', alignItems: 'center', gap: 8,
+              padding: '7px 10px', borderRadius: 7,
+              fontSize: 13, color: 'var(--text-secondary)',
+              textDecoration: 'none', minHeight: 36,
+            }}
+          >
+            <Mail size={14} strokeWidth={1.6} style={{ flexShrink: 0 }} />
+            <span>Contact Support</span>
+          </a>
+        </div>
       </aside>
     </>
   );

@@ -76,7 +76,7 @@ from backend.api.health import router as health_router
 from backend.api.projects import router as projects_router
 from backend.api.requirements import router as requirements_router
 from backend.api.blueprints import router as blueprints_router
-from backend.api.work_orders import router as work_orders_router
+from backend.api.work_orders import router as work_orders_router, project_wo_router
 from backend.api.feedback import router as feedback_router
 from backend.api.tests_api import router as tests_router
 from backend.api.audit import router as audit_router
@@ -94,6 +94,7 @@ app.include_router(projects_router)
 app.include_router(requirements_router)
 app.include_router(blueprints_router)
 app.include_router(work_orders_router)
+app.include_router(project_wo_router)
 app.include_router(feedback_router)
 app.include_router(tests_router)
 app.include_router(audit_router)

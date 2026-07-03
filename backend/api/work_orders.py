@@ -12,6 +12,8 @@ from backend.services.audit_service import audit_service
 
 router = APIRouter(prefix="/blueprints/{blueprint_id}/work-orders", tags=["work_orders"])
 
+project_wo_router = APIRouter(prefix="/projects/{project_id}/work-orders", tags=["work_orders"])
+
 WO_VALID_TRANSITIONS = {
     "pending":     ["in_progress"],
     "in_progress": ["completed", "blocked"],
@@ -87,6 +89,26 @@ async def update_work_order_status(blueprint_id: str, wo_id: str, new_status: st
     await db.refresh(wo)
     await audit_service.log_status_change(db, "work_order", wo_id, old_status, new_status)
     return {"id": wo.id, "status": wo.status.value}
+
+
+@project_wo_router.get("/pending", response_model=List[WorkOrderResponse])
+async def list_pending_work_orders(
+    project_id: str,
+    limit: int = Query(20, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+):
+    """Aggregate pending/in-progress/blocked work orders across every blueprint in the project."""
+    bp_result = await db.execute(select(Blueprint.id).where(Blueprint.project_id == project_id))
+    bp_ids = [row[0] for row in bp_result.all()]
+    if not bp_ids:
+        return []
+    result = await db.execute(
+        select(WorkOrder)
+        .where(WorkOrder.blueprint_id.in_(bp_ids), WorkOrder.status != WOStatus.COMPLETED)
+        .order_by(WorkOrder.created_at.desc())
+        .limit(limit)
+    )
+    return result.scalars().all()
 
 
 @router.patch("/{wo_id}/output", response_model=WorkOrderResponse)

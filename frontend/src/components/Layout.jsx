@@ -25,7 +25,7 @@ export default function Layout() {
         onMenuClick={() => setSidebarOpen((o) => !o)}
       />
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-        <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+        <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} onSearchOpen={() => setPaletteOpen(true)} />
         <main style={{ flex: 1, overflowY: 'auto', position: 'relative' }}>
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
