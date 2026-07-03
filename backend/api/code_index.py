@@ -1,13 +1,16 @@
 """Repository connection, indexing, and code search API."""
 import asyncio
 import json
+import pathlib
+import re
+import subprocess
 from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from pydantic import BaseModel
 from backend.models.engine import get_db
-from backend.models.database import Repository, CodeSymbol, uid
+from backend.models.database import Project, Repository, CodeSymbol, uid
 from backend.services.code_index_service import index_repository, search_symbols, answer_code_question
 
 router = APIRouter(prefix="/repositories", tags=["code_index"])
@@ -56,6 +59,81 @@ async def create_repo(project_id: str, body: RepoCreate, db: AsyncSession = Depe
     db.add(repo)
     await db.commit()
     await db.refresh(repo)
+    return _repo_out(repo)
+
+
+class GithubConnect(BaseModel):
+    repo_url: str
+    branch: str = "main"
+    token: Optional[str] = None  # PAT for private repos — used once to clone, never persisted
+
+
+_GITHUB_URL_RE = re.compile(r"^https://github\.com/([\w.-]+)/([\w.-]+?)(\.git)?/?$")
+
+
+def _safe_slug(name: str) -> str:
+    return "".join(c if c.isalnum() or c in "-_" else "_" for c in name) or "repo"
+
+
+@router.post("/project/{project_id}/connect-github")
+async def connect_github(
+    project_id: str,
+    body: GithubConnect,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
+    """Clone a GitHub repository locally and register it for code indexing."""
+    project = await db.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    match = _GITHUB_URL_RE.match(body.repo_url.strip())
+    if not match:
+        raise HTTPException(status_code=400, detail="repo_url must look like https://github.com/owner/repo")
+    owner, repo_name, _ = match.groups()
+
+    clone_dir = pathlib.Path.home() / "1024Studio" / "repos" / _safe_slug(project.name) / _safe_slug(repo_name)
+    clone_dir.parent.mkdir(parents=True, exist_ok=True)
+
+    # Embed the token in the clone URL only in-process — never written to disk or the DB.
+    clone_url = body.repo_url.strip()
+    if body.token:
+        clone_url = f"https://{body.token}@github.com/{owner}/{repo_name}.git"
+
+    if (clone_dir / ".git").exists():
+        result = subprocess.run(
+            ["git", "-C", str(clone_dir), "pull", "origin", body.branch],
+            capture_output=True, text=True, timeout=60,
+        )
+    else:
+        result = subprocess.run(
+            ["git", "clone", "--branch", body.branch, "--single-branch", clone_url, str(clone_dir)],
+            capture_output=True, text=True, timeout=120,
+        )
+
+    if result.returncode != 0:
+        safe_stderr = result.stderr.replace(body.token, "***") if body.token else result.stderr
+        raise HTTPException(status_code=422, detail=f"git operation failed: {safe_stderr[:500]}")
+
+    existing = await db.execute(
+        select(Repository).where(Repository.project_id == project_id, Repository.local_path == str(clone_dir))
+    )
+    repo = existing.scalar_one_or_none()
+    if repo:
+        repo.branch = body.branch
+        repo.status = "idle"
+        repo.error_message = ""
+    else:
+        repo = Repository(
+            id=uid(), project_id=project_id, name=f"{owner}/{repo_name}",
+            local_path=str(clone_dir), branch=body.branch,
+        )
+        db.add(repo)
+    await db.commit()
+    await db.refresh(repo)
+
+    background_tasks.add_task(_run_index, repo.id)
+
     return _repo_out(repo)
 
 

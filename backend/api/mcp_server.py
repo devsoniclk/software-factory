@@ -12,6 +12,7 @@ import logging
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
+from backend.config.settings import settings
 from backend.models.engine import AsyncSessionLocal
 from backend.models.database import WorkOrder, Blueprint, Project, WOStatus
 
@@ -299,14 +300,26 @@ async def mcp_endpoint(request: Request):
 
 @router.get("")
 async def mcp_info():
-    """Return MCP server info and connection instructions."""
+    """Return MCP server info and connection instructions.
+
+    /mcp requires the same X-API-Key as the rest of the API (it is not in
+    APIKeyAuthMiddleware.EXEMPT_PATHS), so the connect snippets below embed
+    the header explicitly — without it, every tool call 401s.
+    """
+    api_key = settings.api_key
+    base_url = "http://localhost:8099/mcp"
     return {
         "name": "1024-studio",
         "version": "0.1.0",
         "protocol": "MCP JSON-RPC 2.0",
         "tools": [t["name"] for t in TOOLS],
         "connect": {
-            "claude_code": "claude mcp add studio-1024 --transport http --url http://localhost:8099/mcp",
-            "cursor": "Add to .cursor/mcp.json: {\"studio-1024\": {\"url\": \"http://localhost:8099/mcp\"}}",
+            "claude_code": f'claude mcp add studio-1024 --transport http --url {base_url} --header "X-API-Key: {api_key}"',
+            "cursor": json.dumps({
+                "studio-1024": {
+                    "url": base_url,
+                    "headers": {"X-API-Key": api_key},
+                }
+            }),
         },
     }

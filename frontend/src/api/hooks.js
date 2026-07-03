@@ -521,6 +521,14 @@ export function useCreateRepository(projectId) {
   });
 }
 
+export function useConnectGithubRepo(projectId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body) => client.post(`/repositories/project/${projectId}/connect-github`, body).then((r) => r.data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['repositories', projectId] }),
+  });
+}
+
 export function useDeleteRepository(projectId) {
   const qc = useQueryClient();
   return useMutation({

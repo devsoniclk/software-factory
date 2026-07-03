@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Settings, ChevronDown, X, Search as SearchIcon,
   FileText, GitBranch, ClipboardList, FlaskConical, MessageSquare,
   Shield, Network, Cpu, Zap, Code2, AlertTriangle, Monitor, Radio,
-  Settings2, Paperclip, Bell, Tags, MessageCircle, BarChart2, Key, Mail,
+  Settings2, Paperclip, Bell, Tags, MessageCircle, BarChart2, Key,
 } from 'lucide-react';
 import { useProjects } from '../api/hooks';
 import { useState, useEffect, useRef } from 'react';
@@ -398,23 +398,11 @@ export default function Sidebar({ isOpen, onClose, onSearchOpen }) {
           ))}
         </nav>
 
-        {/* Bottom-anchored items: Settings + Contact Support */}
+        {/* Bottom-anchored items: Settings */}
         <div style={{ padding: '8px', borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 1, flexShrink: 0 }}>
           {bottomItems.map(({ to, icon, label, end }) => (
             <NavItem key={to} to={to} icon={icon} label={label} end={end} />
           ))}
-          <a
-            href="mailto:support@softwarefactory.dev"
-            style={{
-              display: 'flex', alignItems: 'center', gap: 8,
-              padding: '7px 10px', borderRadius: 7,
-              fontSize: 13, color: 'var(--text-secondary)',
-              textDecoration: 'none', minHeight: 36,
-            }}
-          >
-            <Mail size={14} strokeWidth={1.6} style={{ flexShrink: 0 }} />
-            <span>Contact Support</span>
-          </a>
         </div>
       </aside>
     </>

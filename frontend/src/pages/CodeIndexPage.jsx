@@ -1,10 +1,11 @@
 import { useState } from 'react';
+import { useParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { FolderOpen, RefreshCw, Search, Code2, CheckCircle, AlertCircle, Loader, Plus, Trash2, ChevronDown } from 'lucide-react';
+import { FolderOpen, RefreshCw, Search, Code2, CheckCircle, AlertCircle, Loader, Plus, Trash2, ChevronDown, GitFork } from 'lucide-react';
 import GlassCard from '../components/GlassCard';
 import EmptyState from '../components/EmptyState';
 import Modal from '../components/Modal';
-import { useProjects, useRepositories, useCreateRepository, useDeleteRepository, useTriggerIndex, useRepoStatus, useCodeSearch } from '../api/hooks';
+import { useProjects, useRepositories, useCreateRepository, useConnectGithubRepo, useDeleteRepository, useTriggerIndex, useRepoStatus, useCodeSearch } from '../api/hooks';
 
 const stagger = (i) => ({ initial: { opacity: 0, y: 6 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.2, delay: i * 0.04 } });
 
@@ -96,24 +97,49 @@ function RepoCard({ repo, onIndex, onDelete, i }) {
   );
 }
 
+const BLANK_LOCAL_FORM = { name: '', local_path: '', branch: 'main' };
+const BLANK_GITHUB_FORM = { repo_url: '', branch: 'main', token: '' };
+
 export default function CodeIndexPage() {
-  const [projectId, setProjectId] = useState('');
+  const { projectId: paramProjectId } = useParams();
+  const [projectId, setProjectId] = useState(paramProjectId || '');
   const [addOpen, setAddOpen] = useState(false);
-  const [form, setForm] = useState({ name: '', local_path: '', branch: 'main' });
+  const [addTab, setAddTab] = useState('github'); // 'github' | 'local'
+  const [form, setForm] = useState(BLANK_LOCAL_FORM);
+  const [githubForm, setGithubForm] = useState(BLANK_GITHUB_FORM);
+  const [githubError, setGithubError] = useState('');
 
   const { data: projects } = useProjects();
   const projectList = Array.isArray(projects) ? projects : projects?.items || projects?.projects || [];
   const { data: repos, isLoading } = useRepositories(projectId);
   const repoList = Array.isArray(repos) ? repos : [];
   const createRepo = useCreateRepository(projectId);
+  const connectGithub = useConnectGithubRepo(projectId);
   const deleteRepo = useDeleteRepository(projectId);
   const triggerIndex = useTriggerIndex();
 
+  const closeModal = () => {
+    setAddOpen(false);
+    setForm(BLANK_LOCAL_FORM);
+    setGithubForm(BLANK_GITHUB_FORM);
+    setGithubError('');
+  };
+
   const handleAdd = () => {
     if (!form.name || !form.local_path) return;
-    createRepo.mutate(form, {
-      onSuccess: () => { setAddOpen(false); setForm({ name: '', local_path: '', branch: 'main' }); }
-    });
+    createRepo.mutate(form, { onSuccess: closeModal });
+  };
+
+  const handleConnectGithub = () => {
+    if (!githubForm.repo_url) return;
+    setGithubError('');
+    connectGithub.mutate(
+      { repo_url: githubForm.repo_url, branch: githubForm.branch || 'main', token: githubForm.token || undefined },
+      {
+        onSuccess: closeModal,
+        onError: (err) => setGithubError(err?.response?.data?.detail || 'Failed to connect repository'),
+      }
+    );
   };
 
   return (
@@ -145,7 +171,7 @@ export default function CodeIndexPage() {
           {[1,2].map(i => <div key={i} className="skeleton" style={{ height: 80 }} />)}
         </div>
       ) : repoList.length === 0 ? (
-        <EmptyState icon={FolderOpen} title="No repositories" description="Connect a local repository to enable code-grounded features." action="Add Repository" onAction={() => setAddOpen(true)} />
+        <EmptyState icon={GitFork} title="No repositories" description="Connect a GitHub repository or a local path to enable code-grounded features." action="Add Repository" onAction={() => setAddOpen(true)} />
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {repoList.map((r, i) => (
@@ -158,26 +184,92 @@ export default function CodeIndexPage() {
         </div>
       )}
 
-      <Modal isOpen={addOpen} onClose={() => setAddOpen(false)} title="Add Repository">
+      <Modal isOpen={addOpen} onClose={closeModal} title="Add Repository">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div>
-            <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 6 }}>Name</label>
-            <input value={form.name} onChange={e => setForm({...form, name: e.target.value})} placeholder="My App" className="input-base" />
+          <div style={{ display: 'flex', gap: 6, padding: 3, background: 'var(--color-bg-secondary)', borderRadius: 8, border: '1px solid var(--border)' }}>
+            {[{ key: 'github', label: 'GitHub', icon: GitFork }, { key: 'local', label: 'Local Path', icon: FolderOpen }].map(t => (
+              <button
+                key={t.key}
+                onClick={() => setAddTab(t.key)}
+                style={{
+                  flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                  padding: '7px 10px', borderRadius: 6, border: 'none', cursor: 'pointer',
+                  fontFamily: 'inherit', fontSize: 13, fontWeight: 500,
+                  background: addTab === t.key ? 'var(--color-bg)' : 'transparent',
+                  color: addTab === t.key ? 'var(--text-primary)' : 'var(--text-tertiary)',
+                  boxShadow: addTab === t.key ? 'var(--shadow-xs)' : 'none',
+                }}
+              >
+                <t.icon size={14} strokeWidth={1.5} /> {t.label}
+              </button>
+            ))}
           </div>
-          <div>
-            <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 6 }}>Local Path</label>
-            <input value={form.local_path} onChange={e => setForm({...form, local_path: e.target.value})} placeholder="/Users/you/projects/my-app" className="input-base" style={{ fontFamily: 'monospace', fontSize: 12 }} />
-          </div>
-          <div>
-            <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 6 }}>Branch</label>
-            <input value={form.branch} onChange={e => setForm({...form, branch: e.target.value})} placeholder="main" className="input-base" />
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 4 }}>
-            <button onClick={() => setAddOpen(false)} className="btn-ghost">Cancel</button>
-            <button onClick={handleAdd} disabled={!form.name || !form.local_path || createRepo.isPending} className="btn-primary">
-              {createRepo.isPending ? 'Adding…' : 'Add'}
-            </button>
-          </div>
+
+          {addTab === 'github' ? (
+            <>
+              <div>
+                <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 6 }}>Repository URL</label>
+                <input
+                  value={githubForm.repo_url}
+                  onChange={e => setGithubForm({ ...githubForm, repo_url: e.target.value })}
+                  placeholder="https://github.com/owner/repo"
+                  className="input-base"
+                  style={{ fontFamily: 'monospace', fontSize: 12 }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 6 }}>Branch</label>
+                <input value={githubForm.branch} onChange={e => setGithubForm({ ...githubForm, branch: e.target.value })} placeholder="main" className="input-base" />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 6 }}>
+                  Access Token <span style={{ color: 'var(--text-tertiary)', fontWeight: 400 }}>(optional — required for private repos)</span>
+                </label>
+                <input
+                  type="password"
+                  value={githubForm.token}
+                  onChange={e => setGithubForm({ ...githubForm, token: e.target.value })}
+                  placeholder="ghp_…"
+                  className="input-base"
+                  style={{ fontFamily: 'monospace', fontSize: 12 }}
+                />
+                <p style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 6 }}>Used once to clone the repo — never stored.</p>
+              </div>
+              {githubError && (
+                <div style={{ display: 'flex', gap: 8, padding: '8px 10px', background: 'rgba(255,59,48,0.08)', border: '1px solid rgba(255,59,48,0.2)', borderRadius: 8 }}>
+                  <AlertCircle size={14} strokeWidth={1.5} style={{ color: '#ff3b30', flexShrink: 0, marginTop: 1 }} />
+                  <span style={{ fontSize: 12, color: '#ff3b30' }}>{githubError}</span>
+                </div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 4 }}>
+                <button onClick={closeModal} className="btn-ghost">Cancel</button>
+                <button onClick={handleConnectGithub} disabled={!githubForm.repo_url || connectGithub.isPending} className="btn-primary">
+                  {connectGithub.isPending ? 'Connecting…' : 'Connect'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 6 }}>Name</label>
+                <input value={form.name} onChange={e => setForm({...form, name: e.target.value})} placeholder="My App" className="input-base" />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 6 }}>Local Path</label>
+                <input value={form.local_path} onChange={e => setForm({...form, local_path: e.target.value})} placeholder="/Users/you/projects/my-app" className="input-base" style={{ fontFamily: 'monospace', fontSize: 12 }} />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)', marginBottom: 6 }}>Branch</label>
+                <input value={form.branch} onChange={e => setForm({...form, branch: e.target.value})} placeholder="main" className="input-base" />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 4 }}>
+                <button onClick={closeModal} className="btn-ghost">Cancel</button>
+                <button onClick={handleAdd} disabled={!form.name || !form.local_path || createRepo.isPending} className="btn-primary">
+                  {createRepo.isPending ? 'Adding…' : 'Add'}
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </Modal>
     </div>
