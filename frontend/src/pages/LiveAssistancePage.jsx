@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Radio, AlertTriangle, MousePointerClick, Bug, MessageSquare, ArrowUpCircle, X, Copy, Check, ChevronDown } from 'lucide-react';
 import GlassCard from '../components/GlassCard';
@@ -107,7 +108,8 @@ function SnippetCard({ projectId }) {
 }
 
 export default function LiveAssistancePage() {
-  const [projectId, setProjectId] = useState('');
+  const { projectId: paramProjectId } = useParams();
+  const [projectId, setProjectId] = useState(paramProjectId || '');
   const [statusFilter, setStatusFilter] = useState('open');
 
   const { data: projects } = useProjects();

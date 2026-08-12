@@ -351,10 +351,13 @@ export function useExportMarkdown(projectId) {
 export function useTokenUsage(projectId) {
   return useQuery({
     queryKey: ['token-usage', projectId || 'global'],
-    queryFn: () =>
-      projectId
-        ? client.get(`/token-usage/project/${projectId}`).then((r) => r.data)
-        : client.get('/token-usage/global').then((r) => r.data),
+    queryFn: async () => {
+      if (!projectId) return client.get('/token-usage/global').then((r) => r.data);
+      // No per-project route exists; /token-usage/by-project returns all projects — pick ours
+      const all = await client.get('/token-usage/by-project').then((r) => r.data);
+      const rows = Array.isArray(all) ? all : all?.projects || [];
+      return rows.find((p) => (p.project_id || p.id) === projectId) || null;
+    },
   });
 }
 
@@ -496,10 +499,10 @@ export function useWorkOrdersForProject(projectId) {
 }
 
 /* ─── Blueprint Mermaid ─── */
-export function useBlueprintMermaid(blueprintId) {
+export function useBlueprintMermaid(projectId, blueprintId) {
   return useQuery({
-    queryKey: ['blueprint-mermaid', blueprintId],
-    queryFn: () => client.get(`/blueprints/${blueprintId}/mermaid`).then((r) => r.data),
+    queryKey: ['blueprint-mermaid', projectId, blueprintId],
+    queryFn: () => client.get(`/projects/${projectId}/blueprints/${blueprintId}/mermaid`).then((r) => r.data),
     enabled: false,
   });
 }
@@ -777,7 +780,7 @@ export const useGlobalSearch = (q) =>
 
 // ── Section 16: Agent Chat ────────────────────────────────────────────────────
 export const useAgentChatHistory = (projectId) =>
-  useQuery({ queryKey: ['agent-chat', projectId], queryFn: () => client.get(`/agent-chat/project/${projectId}`).then(r => r.data), enabled: !!projectId });
+  useQuery({ queryKey: ['agent-chat', projectId], queryFn: () => client.get(`/agent-chat/project/${projectId}/history`).then(r => r.data), enabled: !!projectId });
 export const useSendAgentChat = (projectId) => {
   const qc = useQueryClient();
   return useMutation({ mutationFn: (data) => client.post(`/agent-chat/project/${projectId}/message`, data).then(r => r.data), onSuccess: () => qc.invalidateQueries(['agent-chat', projectId]) });
@@ -785,7 +788,7 @@ export const useSendAgentChat = (projectId) => {
 
 // ── Section 16: Comments & Flags ──────────────────────────────────────────────
 export const useCommentThreads = (entityType, entityId) =>
-  useQuery({ queryKey: ['comment-threads', entityType, entityId], queryFn: () => client.get('/comments/threads', { params: { entity_type: entityType, entity_id: entityId } }).then(r => r.data), enabled: !!entityType && !!entityId });
+  useQuery({ queryKey: ['comment-threads', entityType, entityId], queryFn: () => client.get(`/comments/entity/${entityType}/${entityId}`).then(r => r.data), enabled: !!entityType && !!entityId });
 export const useCreateThread = (entityType, entityId) => {
   const qc = useQueryClient();
   return useMutation({ mutationFn: (data) => client.post('/comments/threads', data).then(r => r.data), onSuccess: () => qc.invalidateQueries(['comment-threads', entityType, entityId]) });
@@ -806,11 +809,11 @@ export const useTrackedChanges = (entityType, entityId) =>
   useQuery({ queryKey: ['tracked-changes', entityType, entityId], queryFn: () => client.get('/tracked-changes', { params: { entity_type: entityType, entity_id: entityId } }).then(r => r.data), enabled: !!entityType && !!entityId });
 export const useAcceptChange = (entityType, entityId) => {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (id) => client.post(`/tracked-changes/${id}/accept`).then(r => r.data), onSuccess: () => qc.invalidateQueries(['tracked-changes', entityType, entityId]) });
+  return useMutation({ mutationFn: (id) => client.patch(`/tracked-changes/${id}/accept`).then(r => r.data), onSuccess: () => qc.invalidateQueries(['tracked-changes', entityType, entityId]) });
 };
 export const useRejectChange = (entityType, entityId) => {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (id) => client.post(`/tracked-changes/${id}/reject`).then(r => r.data), onSuccess: () => qc.invalidateQueries(['tracked-changes', entityType, entityId]) });
+  return useMutation({ mutationFn: (id) => client.patch(`/tracked-changes/${id}/reject`).then(r => r.data), onSuccess: () => qc.invalidateQueries(['tracked-changes', entityType, entityId]) });
 };
 
 // ── Section 16: WO Extras ────────────────────────────────────────────────────

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { BarChart2, ChevronDown } from 'lucide-react';
 import GlassCard from '../components/GlassCard';
@@ -83,7 +84,8 @@ const PRIORITY_COLORS = { '1': '#ff3b30', '2': '#ff9f0a', '3': '#28cd41' };
 const PRIORITY_LABELS = { '1': 'High', '2': 'Medium', '3': 'Low' };
 
 export default function AnalyticsPage() {
-  const [projectId, setProjectId] = useState('');
+  const { projectId: paramProjectId } = useParams();
+  const [projectId, setProjectId] = useState(paramProjectId || '');
   const { data: projects } = useProjects();
   const projectList = Array.isArray(projects) ? projects : projects?.items || projects?.projects || [];
   const { data: analytics, isLoading } = useProjectAnalytics(projectId);

@@ -164,7 +164,7 @@ export default function BlueprintsPage() {
     setMermaidText('');
     setMermaidLoading(true);
     try {
-      const r = await client.get(`/blueprints/${bp.id || bp.blueprint_id}/mermaid`);
+      const r = await client.get(`/projects/${projectId}/blueprints/${bp.id || bp.blueprint_id}/mermaid`);
       setMermaidText(r.data?.mermaid || r.data || '');
     } catch {
       setMermaidText('Error loading mermaid diagram.');

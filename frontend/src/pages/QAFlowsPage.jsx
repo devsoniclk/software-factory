@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { FlaskConical, Sparkles, Play, Trash2, Copy, Check, ChevronDown, CheckCircle, XCircle, Clock } from 'lucide-react';
 import GlassCard from '../components/GlassCard';
@@ -83,7 +84,8 @@ function FlowCard({ flow, projectId, i }) {
 }
 
 export default function QAFlowsPage() {
-  const [projectId, setProjectId] = useState('');
+  const { projectId: paramProjectId } = useParams();
+  const [projectId, setProjectId] = useState(paramProjectId || '');
   const [genOpen, setGenOpen] = useState(false);
   const [blueprintId, setBlueprintId] = useState('');
   const [targetUrl, setTargetUrl] = useState('http://localhost:3000');

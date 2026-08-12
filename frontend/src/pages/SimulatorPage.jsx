@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Monitor, Play, Trash2, ChevronDown, ExternalLink, Loader, CheckCircle, AlertCircle, Clock, RefreshCw } from 'lucide-react';
 import GlassCard from '../components/GlassCard';
@@ -89,7 +90,8 @@ function RunCard({ run, projectId, i }) {
 }
 
 export default function SimulatorPage() {
-  const [projectId, setProjectId] = useState('');
+  const { projectId: paramProjectId } = useParams();
+  const [projectId, setProjectId] = useState(paramProjectId || '');
   const [newRunOpen, setNewRunOpen] = useState(false);
   const [form, setForm] = useState({ target_url: 'http://localhost:3000', max_depth: 2 });
 

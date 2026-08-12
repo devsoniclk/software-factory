@@ -19,7 +19,7 @@ function usePlugins() {
 function useRegisterPlugin() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data) => client.post('/plugins/register', data).then((r) => r.data),
+    mutationFn: (data) => client.post('/plugins', data).then((r) => r.data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['plugins'] }),
   });
 }
@@ -35,7 +35,7 @@ function useDeletePlugin() {
 function useTogglePlugin() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, enabled }) => client.patch(`/plugins/${id}/toggle?enabled=${enabled}`).then((r) => r.data),
+    mutationFn: ({ id, enabled }) => client.patch(`/plugins/${id}`, { enabled }).then((r) => r.data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['plugins'] }),
   });
 }

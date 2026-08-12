@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { AlertTriangle, CheckCircle, RefreshCw, Info, ChevronDown } from 'lucide-react';
 import GlassCard from '../components/GlassCard';
@@ -82,7 +83,8 @@ function AlertCard({ alert, onResolve, onAcknowledge, i }) {
 }
 
 export default function DriftPage() {
-  const [projectId, setProjectId] = useState('');
+  const { projectId: paramProjectId } = useParams();
+  const [projectId, setProjectId] = useState(paramProjectId || '');
   const [statusFilter, setStatusFilter] = useState('open');
   const { data: projects } = useProjects();
   const projectList = Array.isArray(projects) ? projects : projects?.items || projects?.projects || [];

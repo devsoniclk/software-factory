@@ -11,7 +11,7 @@ export default function AgentChatPage() {
 
   const handleSend = () => {
     if (!input.trim()) return;
-    send.mutate({ question: input });
+    send.mutate({ message: input });
     setInput('');
   };
 
