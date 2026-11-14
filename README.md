@@ -11,6 +11,26 @@
 
 </div>
 
+
+## 🏭 Software Factory Pipeline
+
+```mermaid
+flowchart TD
+    Spec["Feature Request / User Story"] --> Orchestrator["Factory Orchestrator"]
+    
+    subgraph FactoryStages ["Autonomous Assembly Line"]
+        Architect["Architecture & API Contract Design"]
+        CodeBuilder["Parallel Subagent Code Generation"]
+        TestHarness["Automated Vitest / Pytest Verification"]
+        Hardening["Security & Performance Hardening"]
+    end
+
+    Orchestrator --> FactoryStages
+    FactoryStages --> Shipped["Production-Ready Verified Codebase"]
+```
+
+---
+
 ---
 
 ```
