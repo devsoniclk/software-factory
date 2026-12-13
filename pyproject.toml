@@ -5,6 +5,9 @@ description = "1024 Studio — AI-native SDLC control plane. Build from the foun
 requires-python = ">=3.11"
 license = "Apache-2.0"
 
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["backend/tests"]

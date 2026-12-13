@@ -3,9 +3,15 @@ from pathlib import Path
 import os, secrets
 
 
+# Base directory for everything the app writes. Override with STUDIO_HOME to run
+# the backend against a throwaway directory (tests, containers, CI); the default
+# keeps the original layout under the user's home.
+STUDIO_HOME = Path(os.environ.get("STUDIO_HOME") or Path.home())
+
+
 def _load_or_create_api_key() -> str:
     """Load or generate a persistent API key for localhost authentication."""
-    key_path = Path.home() / ".1024Studio" / "api_key.txt"
+    key_path = STUDIO_HOME / ".1024Studio" / "api_key.txt"
     key_path.parent.mkdir(parents=True, exist_ok=True)
     if key_path.exists():
         key = key_path.read_text().strip()
@@ -16,7 +22,7 @@ def _load_or_create_api_key() -> str:
     key_path.chmod(0o600)
     return key
 
-DATA_DIR = Path.home() / "1024Studio"
+DATA_DIR = STUDIO_HOME / "1024Studio"
 DATA_DIR.mkdir(exist_ok=True)
 (DATA_DIR / "exports").mkdir(exist_ok=True)
 (DATA_DIR / "backups").mkdir(exist_ok=True)

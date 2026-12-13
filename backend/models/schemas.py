@@ -154,6 +154,7 @@ class WorkOrderCreate(BaseModel):
 class WorkOrderResponse(BaseModel):
     id: str
     blueprint_id: str
+    wo_id: str = ""
     requirement_ids: list[str] = []
     title: str
     description: str

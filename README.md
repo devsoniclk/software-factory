@@ -261,6 +261,19 @@ Plugin API so the community can build domain specific agents, visual blueprint e
 
 ---
 
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest backend/tests -q
+```
+
+The suite boots the real app against a throwaway `STUDIO_HOME`, so it creates
+its own SQLite database and API key and never touches your data. It covers the
+lifecycle the product advertises (requirement → blueprint → work order → test
+case), project CRUD, the auth, body-size and CORS guards, and the EARS
+acceptance-criteria validator. CI runs it on every push.
+
 ## Contributing
 
 Pull requests are welcome. For large changes open an issue first to discuss what you would like to change. Please make sure tests pass and code is formatted before submitting.
