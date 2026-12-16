@@ -38,3 +38,20 @@ def test_options_is_not_authenticated(client):
         "/projects", headers={"Origin": "http://localhost:5173", "Access-Control-Request-Method": "POST"}
     )
     assert response.status_code != 401
+
+
+def test_a_foreign_host_header_is_refused(client, auth):
+    """A DNS-rebinding page reaches 127.0.0.1 but sends its own domain as Host."""
+    response = client.get("/projects", headers={**auth, "Host": "evil.example:8099"})
+    assert response.status_code == 400
+
+
+def test_the_api_key_bootstrap_refuses_a_foreign_host(client):
+    response = client.get("/health/api-key", headers={"Host": "evil.example:8099"})
+    assert response.status_code == 400
+    assert "api_key" not in response.text
+
+
+def test_loopback_host_names_are_served(client):
+    for host in ("localhost:8099", "127.0.0.1:8099"):
+        assert client.get("/health", headers={"Host": host}).status_code == 200

@@ -3,6 +3,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from backend.config.settings import settings
 from backend.models.engine import init_db
 from backend.api.middleware import SecurityHeadersMiddleware, RequestSizeLimitMiddleware, APIKeyAuthMiddleware
@@ -70,6 +71,13 @@ app.add_middleware(
     expose_headers=[],
     max_age=600,
 )
+
+# ── Host header check (outermost — runs before auth, CORS and routing) ────────
+# CORS and the loopback check on /health/api-key both trust the request to be
+# what it claims. A page whose domain resolves to 127.0.0.1 (DNS rebinding) is
+# same-origin with this API, reaches it from 127.0.0.1 and could read the API
+# key. Its requests still carry its own domain in Host, so refuse them here.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
 
 # ── Routers ───────────────────────────────────────────────────────────────────
 from backend.api.health import router as health_router

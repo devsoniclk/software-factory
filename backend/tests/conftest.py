@@ -22,7 +22,8 @@ from backend.config.settings import settings  # noqa: E402
 
 @pytest.fixture(scope="session")
 def client():
-    with TestClient(app) as test_client:
+    # The API only answers to loopback host names, so talk to it as localhost.
+    with TestClient(app, base_url="http://localhost") as test_client:
         yield test_client
 
 
