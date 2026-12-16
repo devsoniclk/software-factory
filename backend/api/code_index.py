@@ -1,6 +1,8 @@
 """Repository connection, indexing, and code search API."""
 import asyncio
+import base64
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -8,7 +10,7 @@ from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from backend.models.engine import get_db
 from backend.models.database import Project, Repository, CodeSymbol, uid
 from backend.services.code_index_service import index_repository, search_symbols, answer_code_question
@@ -62,10 +64,23 @@ async def create_repo(project_id: str, body: RepoCreate, db: AsyncSession = Depe
     return _repo_out(repo)
 
 
+_BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+
+
 class GithubConnect(BaseModel):
     repo_url: str
     branch: str = "main"
     token: Optional[str] = None  # PAT for private repos — used once to clone, never persisted
+
+    @field_validator("branch")
+    @classmethod
+    def _branch_is_a_name(cls, value: str) -> str:
+        # The branch goes on git's command line, so a value starting with "-"
+        # would be read as an option (e.g. --upload-pack=<command>).
+        value = value.strip()
+        if not value or value.startswith("-") or ".." in value or not _BRANCH_RE.match(value):
+            raise ValueError("branch must be a plain branch name")
+        return value
 
 
 _GITHUB_URL_RE = re.compile(r"^https://github\.com/([\w.-]+)/([\w.-]+?)(\.git)?/?$")
@@ -73,6 +88,25 @@ _GITHUB_URL_RE = re.compile(r"^https://github\.com/([\w.-]+)/([\w.-]+?)(\.git)?/
 
 def _safe_slug(name: str) -> str:
     return "".join(c if c.isalnum() or c in "-_" else "_" for c in name) or "repo"
+
+
+def _git_env(token: Optional[str]) -> dict:
+    """Environment for a git call, carrying the token as a one-off HTTP header.
+
+    git writes the URL it clones from into .git/config, so a token embedded
+    in the URL ends up on disk in plain text. Config passed through
+    GIT_CONFIG_* applies to this one process only and is not on the command
+    line, so the token stays out of both the repo and the process list.
+    """
+    env = os.environ.copy()
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    if token:
+        basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        index = int(env.get("GIT_CONFIG_COUNT", "0") or 0)
+        env[f"GIT_CONFIG_KEY_{index}"] = "http.https://github.com/.extraheader"
+        env[f"GIT_CONFIG_VALUE_{index}"] = f"AUTHORIZATION: basic {basic}"
+        env["GIT_CONFIG_COUNT"] = str(index + 1)
+    return env
 
 
 @router.post("/project/{project_id}/connect-github")
@@ -95,20 +129,26 @@ async def connect_github(
     clone_dir = pathlib.Path.home() / "1024Studio" / "repos" / _safe_slug(project.name) / _safe_slug(repo_name)
     clone_dir.parent.mkdir(parents=True, exist_ok=True)
 
-    # Embed the token in the clone URL only in-process — never written to disk or the DB.
-    clone_url = body.repo_url.strip()
-    if body.token:
-        clone_url = f"https://{body.token}@github.com/{owner}/{repo_name}.git"
+    # The URL never carries the token, so neither .git/config nor the DB does.
+    # The token travels in the environment of each git call (see _git_env).
+    clone_url = f"https://github.com/{owner}/{repo_name}.git"
+    env = _git_env(body.token)
 
     if (clone_dir / ".git").exists():
+        # Clones made by earlier versions stored the token in the remote URL;
+        # reset it to the clean URL so a pull also removes that copy.
+        subprocess.run(
+            ["git", "-C", str(clone_dir), "remote", "set-url", "origin", clone_url],
+            capture_output=True, text=True, timeout=10, env=env,
+        )
         result = subprocess.run(
-            ["git", "-C", str(clone_dir), "pull", "origin", body.branch],
-            capture_output=True, text=True, timeout=60,
+            ["git", "-C", str(clone_dir), "pull", "--", "origin", body.branch],
+            capture_output=True, text=True, timeout=60, env=env,
         )
     else:
         result = subprocess.run(
-            ["git", "clone", "--branch", body.branch, "--single-branch", clone_url, str(clone_dir)],
-            capture_output=True, text=True, timeout=120,
+            ["git", "clone", "--branch", body.branch, "--single-branch", "--", clone_url, str(clone_dir)],
+            capture_output=True, text=True, timeout=120, env=env,
         )
 
     if result.returncode != 0:
