@@ -10,6 +10,9 @@ from backend.api import code_index
 
 TOKEN = "ghp_exampletoken1234567890"
 
+# git_calls patches subprocess.run globally, so test setup uses the real one.
+_real_run = subprocess.run
+
 
 @pytest.fixture()
 def git_calls(tmp_path, monkeypatch):
@@ -56,8 +59,8 @@ def test_a_branch_that_looks_like_an_option_is_rejected(client, auth, project, g
 def test_reconnecting_scrubs_a_token_left_by_an_older_clone(client, auth, project, git_calls, tmp_path):
     clone_dir = tmp_path / "1024Studio" / "repos" / "Test_project" / "widgets"
     clone_dir.mkdir(parents=True)
-    subprocess.run(["git", "init", "-q", str(clone_dir)], check=True)
-    subprocess.run(
+    _real_run(["git", "init", "-q", str(clone_dir)], check=True)
+    _real_run(
         ["git", "-C", str(clone_dir), "remote", "add", "origin",
          f"https://{TOKEN}@github.com/octo/widgets.git"],
         check=True,
