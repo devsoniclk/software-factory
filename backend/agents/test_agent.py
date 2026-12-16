@@ -2,7 +2,8 @@ from typing import Any, Optional, List
 """Test agent: QA engineer persona, generates and optionally writes runnable test cases."""
 import json
 from backend.services.llm_client import llm_client
-from backend.services.tool_executor import execute_tool, TOOL_SCHEMAS
+import os
+from backend.services.tool_executor import bounded_executor, TOOL_SCHEMAS
 
 SYSTEM_PROMPT = """You are a senior QA engineer and test automation specialist.
 
@@ -57,11 +58,14 @@ async def generate_and_write_tests(
     requirement: dict,
     output_path: str,
     codebase_path: Optional[str] = None,
+    tool_executor: Any = None,
 ) -> dict:
     """
     Generate test cases AND write a runnable pytest file.
     The agent reads the relevant source code, writes the test file, then runs it.
-    Returns: {"test_cases": [...], "file": "...", "run_result": {...}}
+    Tool calls go through tool_executor, or through one confined to
+    codebase_path (or to the output file's directory when there is none).
+    Returns: {"test_cases": [...], "file": "..."}
     """
     req_json = json.dumps(requirement, indent=2)
     context = f"\nThe codebase is at: {codebase_path}." if codebase_path else ""
@@ -82,7 +86,9 @@ async def generate_and_write_tests(
     await llm_client.run_agent(
         messages=messages,
         tools=TOOLS,
-        tool_executor=execute_tool,
+        tool_executor=tool_executor or bounded_executor(
+            codebase_path or os.path.dirname(os.path.abspath(output_path))
+        ),
         max_iterations=8,
         temperature=0.1,
     )

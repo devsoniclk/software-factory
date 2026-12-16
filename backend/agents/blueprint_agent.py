@@ -2,7 +2,7 @@ from typing import Any, Optional, List
 """Blueprint agent: senior architect persona, generates architecture blueprint with retry/repair."""
 import json
 from backend.services.llm_client import llm_client
-from backend.services.tool_executor import execute_tool, TOOL_SCHEMAS
+from backend.services.tool_executor import bounded_executor, TOOL_SCHEMAS
 
 SYSTEM_PROMPT = """You are a principal software architect with deep expertise in distributed systems, cloud-native architecture, and developer tooling.
 
@@ -34,10 +34,15 @@ Return ONLY the JSON object, no markdown, no explanation."""
 TOOLS = [t for t in TOOL_SCHEMAS if t["function"]["name"] in ("read_file", "list_directory", "search_files")]
 
 
-async def generate_blueprint(project_description: str, codebase_path: Optional[str] = None) -> dict:
+async def generate_blueprint(
+    project_description: str,
+    codebase_path: Optional[str] = None,
+    tool_executor: Any = None,
+) -> dict:
     """
     Generate a blueprint. If codebase_path is provided, the agent can read
-    existing files to produce a more accurate architecture.
+    existing files to produce a more accurate architecture. Tool calls go
+    through tool_executor, or through one confined to codebase_path.
     """
     context = ""
     if codebase_path:
@@ -52,7 +57,7 @@ async def generate_blueprint(project_description: str, codebase_path: Optional[s
         raw = await llm_client.run_agent(
             messages=messages,
             tools=TOOLS,
-            tool_executor=execute_tool,
+            tool_executor=tool_executor or bounded_executor(codebase_path),
             max_iterations=8,
             temperature=0.2,
         )

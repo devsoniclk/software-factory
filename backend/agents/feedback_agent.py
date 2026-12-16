@@ -2,7 +2,7 @@ from typing import Any, Optional, List
 """Feedback agent: product manager persona, parses feedback into actionable tasks."""
 import json
 from backend.services.llm_client import llm_client
-from backend.services.tool_executor import execute_tool, TOOL_SCHEMAS
+from backend.services.tool_executor import bounded_executor, TOOL_SCHEMAS
 
 SYSTEM_PROMPT = """You are an experienced product manager who specialises in translating raw user feedback into structured, actionable product tasks.
 
@@ -43,10 +43,12 @@ async def parse_feedback(feedback_text: str) -> dict:
 async def parse_feedback_with_context(
     feedback_text: str,
     codebase_path: Optional[str] = None,
+    tool_executor: Any = None,
 ) -> dict:
     """
     Parse feedback and optionally search the codebase to link tasks to specific files.
     The agent can grep for mentioned function/component names to add file context.
+    Tool calls go through tool_executor, or through one confined to codebase_path.
     """
     if not codebase_path:
         return await parse_feedback(feedback_text)
@@ -66,7 +68,7 @@ async def parse_feedback_with_context(
     raw = await llm_client.run_agent(
         messages=messages,
         tools=SEARCH_TOOLS,
-        tool_executor=execute_tool,
+        tool_executor=tool_executor or bounded_executor(codebase_path),
         max_iterations=6,
         temperature=0.1,
     )

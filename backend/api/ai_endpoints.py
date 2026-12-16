@@ -1,6 +1,7 @@
 """AI endpoints: calls agents, creates DB records, logs audit."""
 from typing import Any, Optional, List
 import json
+from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -245,8 +246,20 @@ async def ai_write_tests(
     if not req:
         raise HTTPException(status_code=404, detail="Requirement not found")
 
+    # The agent writes and runs code, so it needs a directory to be confined to,
+    # and the file it is asked to write must be inside that directory.
     safe_path = validate_codebase_path(body.codebase_path)
-    executor = make_bounded_executor(safe_path) if safe_path else None
+    if not safe_path:
+        raise HTTPException(status_code=400, detail="codebase_path is required to write tests")
+    output_path = Path(body.output_path)
+    if not output_path.is_absolute():
+        output_path = Path(safe_path) / output_path
+    output_path = output_path.resolve()
+    try:
+        output_path.relative_to(safe_path)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="output_path must be inside codebase_path")
+    executor = make_bounded_executor(safe_path)
 
     requirement = {
         "title": req.title,
@@ -257,7 +270,7 @@ async def ai_write_tests(
     try:
         result = await generate_and_write_tests(
             requirement,
-            output_path=body.output_path,
+            output_path=str(output_path),
             codebase_path=safe_path,
             tool_executor=executor,
         )

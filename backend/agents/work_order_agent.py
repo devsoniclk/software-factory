@@ -2,7 +2,7 @@ from typing import Any, Optional, List
 """Work order agent: tech lead persona, generates actionable implementation tasks."""
 import json
 from backend.services.llm_client import llm_client
-from backend.services.tool_executor import execute_tool, TOOL_SCHEMAS
+from backend.services.tool_executor import bounded_executor, TOOL_SCHEMAS
 
 SYSTEM_PROMPT = """You are a tech lead who translates architecture blueprints and requirements into concrete, developer-ready work orders (implementation tasks).
 
@@ -32,10 +32,12 @@ async def generate_work_orders(
     blueprint: dict,
     requirements: list[dict],
     codebase_path: Optional[str] = None,
+    tool_executor: Any = None,
 ) -> list[dict]:
     """
     Generate work orders from a blueprint and requirements.
     If codebase_path provided, the agent reads existing files for context.
+    Tool calls go through tool_executor, or through one confined to codebase_path.
     """
     bp_summary = json.dumps(blueprint, indent=2)
     req_summary = json.dumps(requirements, indent=2)
@@ -60,7 +62,7 @@ async def generate_work_orders(
         raw = await llm_client.run_agent(
             messages=messages,
             tools=TOOLS,
-            tool_executor=execute_tool,
+            tool_executor=tool_executor or bounded_executor(codebase_path),
             max_iterations=10,
             temperature=0.2,
         )

@@ -18,9 +18,16 @@ ALLOWED_BINARIES = {
 
 
 def _safe_path(path: str, root: str) -> Path:
-    """Resolve path and enforce it stays within root. Always requires root."""
-    p = Path(path).resolve()
+    """Resolve path and enforce it stays within root. Always requires root.
+
+    A relative path is taken relative to root, not to the server's working
+    directory, because that is what the agents are told to explore.
+    """
     r = Path(root).resolve()
+    p = Path(path)
+    if not p.is_absolute():
+        p = r / p
+    p = p.resolve()
     try:
         p.relative_to(r)
     except ValueError:
@@ -192,6 +199,33 @@ async def execute_tool(name: str, args: dict) -> Any:
     if fn is None:
         return {"error": f"Unknown tool: {name}. Available: {list(TOOL_REGISTRY.keys())}"}
     return await fn(**args)
+
+
+# Tools that take a root the model could otherwise choose, and tools that run a
+# process in a working directory the model could otherwise choose.
+_ROOTED_TOOLS = {"read_file", "write_file", "list_directory", "search_files"}
+_CWD_TOOLS = {"run_command", "git_status", "git_diff", "git_log", "git_add", "git_commit"}
+
+
+def bounded_executor(allowed_root: str):
+    """Return a tool executor confined to allowed_root.
+
+    The model supplies every tool argument, including `root` and `cwd`, so
+    execute_tool alone confines nothing. This wrapper overwrites both on every
+    call, so the file tools stay under allowed_root and every process starts
+    there.
+    """
+    root = str(Path(allowed_root).resolve())
+
+    async def _bounded(name: str, args: dict) -> Any:
+        args = dict(args or {})
+        if name in _ROOTED_TOOLS:
+            args["root"] = root
+        if name in _CWD_TOOLS:
+            args["cwd"] = root
+        return await execute_tool(name, args)
+
+    return _bounded
 
 
 TOOL_SCHEMAS = [

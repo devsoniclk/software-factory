@@ -99,19 +99,12 @@ def defend_prompt(user_content: str, max_length: int = MAX_DESCRIPTION_LEN) -> s
 def make_bounded_executor(allowed_root: str):
     """
     Return a tool executor that forces `root=allowed_root` on every
-    filesystem tool call, preventing the AI from escaping the sandbox.
+    filesystem tool call and `cwd=allowed_root` on every command and git
+    call, preventing the AI from escaping the sandbox.
     """
-    from backend.services.tool_executor import execute_tool
+    from backend.services.tool_executor import bounded_executor
 
-    FS_TOOLS = {"read_file", "write_file", "list_directory", "search_files"}
-
-    async def _bounded(name: str, args: dict) -> Any:
-        if name in FS_TOOLS:
-            # Always override — never trust AI-supplied root
-            args = {**args, "root": allowed_root}
-        return await execute_tool(name, args)
-
-    return _bounded
+    return bounded_executor(allowed_root)
 
 
 def validate_id(value: str, field: str = "id") -> str:
