@@ -98,6 +98,12 @@ class Settings:
         self.temperature      = 0.3
         self.max_tokens       = 4096
         self.cors_origins     = ["http://localhost:5173", "http://localhost:8099"]
+        # Host headers the API answers to. The backend only listens on loopback,
+        # so anything else is a page that pointed its own domain at 127.0.0.1
+        # (DNS rebinding). Add names with STUDIO_ALLOWED_HOSTS=a,b if needed.
+        self.allowed_hosts    = ["localhost", "127.0.0.1"] + [
+            h.strip() for h in os.environ.get("STUDIO_ALLOWED_HOSTS", "").split(",") if h.strip()
+        ]
         self.debug            = os.environ.get("APP_ENV", "production") == "development"
         self._api_keys: dict  = {}
         self._load_env_keys()
