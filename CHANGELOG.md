@@ -7,6 +7,11 @@
 - `search_files` passes the pattern with `-e` and `git_add` passes files after `--`, so a pattern or file name that starts with `-` is no longer read as an option. `git_add` refuses files outside the project.
 - The rate limiter no longer believes `X-Forwarded-For` from any client, which let a client pick a new rate-limit bucket on every request. It is believed only from peers in `STUDIO_TRUSTED_PROXIES`, and the client is the rightmost hop that is not a trusted proxy.
 
+### Fixed
+- When an agent ran out of tool-call iterations, `run_agent` returned the last tool result as the agent's answer, and the blueprint agent could parse a file listing as a blueprint. It now asks the model once more for its final answer with tools switched off.
+- A tool call whose arguments are not a JSON object is no longer run with empty arguments; the model is told the arguments were invalid. Tool results that are not JSON serialisable are turned into strings instead of failing the call.
+- Calls to the LLM provider are retried, up to three attempts, when the connection cannot be opened or the provider answers 429, 500, 502, 503 or 504, waiting for `Retry-After` (at most 30 seconds) when it is sent.
+
 ## v1.0.0
 
 First tagged release of 1024 Studio: the desktop app (Tauri + React) and the

@@ -1,4 +1,5 @@
 """Multi-provider LLM client: Ollama / MiMo / OpenAI / DeepSeek."""
+import asyncio
 import json
 import logging
 import httpx
@@ -17,6 +18,31 @@ _REPAIR_PROMPT = (
 # Persistent connection pool — reused across all requests (no per-call overhead)
 _HTTP_LIMITS = httpx.Limits(max_connections=10, max_keepalive_connections=5)
 _http_pool: Optional[httpx.AsyncClient] = None
+
+
+# Transient provider failures worth another attempt. A connection that never
+# opened is safe to retry; anything that may have reached the model is retried
+# only when the provider says so with one of these statuses.
+_RETRY_STATUS = {429, 500, 502, 503, 504}
+_MAX_ATTEMPTS = 3
+_MAX_RETRY_AFTER = 30.0
+_sleep = asyncio.sleep  # replaced in tests
+
+_FINAL_ANSWER_PROMPT = (
+    "You have reached the limit on tool calls. Do not call any more tools. "
+    "Give your final answer now, using what you have found."
+)
+
+
+def _retry_delay(resp: Optional[httpx.Response], attempt: int) -> float:
+    """Seconds to wait before the next attempt: Retry-After if given, else 1s, 2s, ..."""
+    if resp is not None:
+        header = resp.headers.get("retry-after", "").strip()
+        try:
+            return min(max(float(header), 0.0), _MAX_RETRY_AFTER)
+        except ValueError:
+            pass
+    return float(2 ** (attempt - 1))
 
 
 def _get_pool() -> httpx.AsyncClient:
@@ -65,15 +91,36 @@ class LLMClient:
         return settings.get_base_url(self._provider)
 
     async def _http_post(self, payload: dict) -> dict:
-        """Raw HTTP post — no token tracking, called by the engine."""
+        """Raw HTTP post — no token tracking, called by the engine.
+
+        Retries up to _MAX_ATTEMPTS times when the connection could not be
+        opened or the provider answers 429 or a 5xx gateway error, waiting for
+        Retry-After when the provider sends it.
+        """
         client = _get_pool()
-        resp = await client.post(
-            f"{self._base_url()}/chat/completions",
-            headers=self._headers(),
-            json=payload,
-        )
-        resp.raise_for_status()
-        return resp.json()
+        url = f"{self._base_url()}/chat/completions"
+        for attempt in range(1, _MAX_ATTEMPTS + 1):
+            try:
+                resp = await client.post(url, headers=self._headers(), json=payload)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                if attempt == _MAX_ATTEMPTS:
+                    raise
+                delay = _retry_delay(None, attempt)
+                logger.warning(
+                    "%s connection failed (%s); retrying in %.1fs (attempt %d/%d)",
+                    self._provider, exc.__class__.__name__, delay, attempt, _MAX_ATTEMPTS,
+                )
+            else:
+                if resp.status_code not in _RETRY_STATUS or attempt == _MAX_ATTEMPTS:
+                    resp.raise_for_status()
+                    return resp.json()
+                delay = _retry_delay(resp, attempt)
+                logger.warning(
+                    "%s answered %d; retrying in %.1fs (attempt %d/%d)",
+                    self._provider, resp.status_code, delay, attempt, _MAX_ATTEMPTS,
+                )
+            await _sleep(delay)
+        raise RuntimeError("unreachable")  # pragma: no cover
 
     async def _post(
         self,
@@ -102,6 +149,7 @@ class LLMClient:
         tools: Optional[List[dict]] = None,
         agent_type: str = "default",
         session_id: str = "global",
+        tool_choice: str = "auto",
     ) -> dict:
         """Raw chat completion — returns the full response dict."""
         payload: dict = {
@@ -112,7 +160,7 @@ class LLMClient:
         }
         if tools:
             payload["tools"] = tools
-            payload["tool_choice"] = "auto"
+            payload["tool_choice"] = tool_choice
         return await self._post(payload, agent_type=agent_type, session_id=session_id)
 
     async def chat_text(
@@ -212,28 +260,52 @@ class LLMClient:
                 return message.get("content") or ""
 
             for tc in tool_calls:
-                fn_name = tc["function"]["name"]
-                try:
-                    fn_args = json.loads(tc["function"]["arguments"] or "{}")
-                except json.JSONDecodeError:
-                    fn_args = {}
-
-                try:
-                    result = await tool_executor(fn_name, fn_args)
-                    result_str = json.dumps(result) if not isinstance(result, str) else result
-                except Exception as exc:
-                    result_str = json.dumps({"error": str(exc)})
+                fn = tc.get("function") or {}
+                fn_name = fn.get("name", "")
+                result_str = self._tool_args_error(fn_name, fn.get("arguments"))
+                if result_str is None:
+                    fn_args = json.loads(fn.get("arguments") or "{}")
+                    try:
+                        result = await tool_executor(fn_name, fn_args)
+                        result_str = result if isinstance(result, str) else json.dumps(result, default=str)
+                    except Exception as exc:
+                        result_str = json.dumps({"error": str(exc)})
 
                 msgs.append({
                     "role": "tool",
-                    "tool_call_id": tc["id"],
+                    "tool_call_id": tc.get("id", ""),
                     "content": result_str,
                 })
 
             logger.debug("Agent iteration %d/%d complete", iteration + 1, max_iterations)
 
-        logger.warning("Agent hit max_iterations=%d without finishing", max_iterations)
-        return msgs[-1].get("content") or ""
+        # Out of iterations with the model still asking for tools. The last
+        # message is a tool result, not an answer, so ask once more for the
+        # answer with tools switched off.
+        logger.warning("Agent hit max_iterations=%d; asking for a final answer", max_iterations)
+        msgs.append({"role": "user", "content": _FINAL_ANSWER_PROMPT})
+        data = await self.chat(
+            msgs, tools=tools, tool_choice="none", temperature=temperature,
+            agent_type=agent_type, session_id=session_id,
+        )
+        final = (data["choices"][0]["message"].get("content") or "").strip()
+        if final:
+            return final
+        for message in reversed(msgs):
+            if message.get("role") == "assistant" and message.get("content"):
+                return message["content"]
+        return ""
+
+    @staticmethod
+    def _tool_args_error(fn_name: str, raw_args: Any) -> Optional[str]:
+        """Return an error for the model if a tool call's arguments are unusable, else None."""
+        try:
+            args = json.loads(raw_args or "{}")
+        except (json.JSONDecodeError, TypeError) as exc:
+            return json.dumps({"error": f"Arguments for {fn_name} were not valid JSON ({exc}). Call it again with a JSON object."})
+        if not isinstance(args, dict):
+            return json.dumps({"error": f"Arguments for {fn_name} must be a JSON object."})
+        return None
 
     async def stream(
         self,
