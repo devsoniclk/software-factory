@@ -4,13 +4,13 @@ import re
 import asyncio
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import select
 from backend.models.engine import get_db
-from backend.models.database import Blueprint, Project, DocumentVersion, uid, now_iso
+from backend.models.database import Blueprint, Project, uid, now_iso
 from backend.models.schemas import BlueprintCreate, BlueprintResponse
 from backend.services.audit_service import audit_service
 from backend.services.blueprint_parser import parse_dsl, sync_to_kg
-from backend.api.versions import snapshot
+from backend.api.versions import next_version_number, snapshot
 
 router = APIRouter(prefix="/projects/{project_id}/blueprints", tags=["blueprints"])
 
@@ -136,13 +136,7 @@ async def update_blueprint(
     await _parse_and_sync(bp, db)
 
     # Version snapshot
-    ver_result = await db.execute(
-        select(func.count()).where(
-            DocumentVersion.entity_type == "blueprint",
-            DocumentVersion.entity_id == bp_id,
-        )
-    )
-    next_version = (ver_result.scalar() or 0) + 1
+    next_version = await next_version_number(db, "blueprint", bp_id)
     await snapshot(
         db,
         entity_type="blueprint",
