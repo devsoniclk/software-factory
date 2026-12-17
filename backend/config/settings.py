@@ -104,6 +104,14 @@ class Settings:
         self.allowed_hosts    = ["localhost", "127.0.0.1"] + [
             h.strip() for h in os.environ.get("STUDIO_ALLOWED_HOSTS", "").split(",") if h.strip()
         ]
+        # Peers whose X-Forwarded-For header the rate limiter believes. Empty by
+        # default, because the backend is reached directly on loopback and any
+        # client could otherwise pick its own rate-limit bucket.
+        # Set STUDIO_TRUSTED_PROXIES=127.0.0.1 only when a reverse proxy on the
+        # same machine forwards every request.
+        self.trusted_proxies  = {
+            h.strip() for h in os.environ.get("STUDIO_TRUSTED_PROXIES", "").split(",") if h.strip()
+        }
         self.debug            = os.environ.get("APP_ENV", "production") == "development"
         self._api_keys: dict  = {}
         self._load_env_keys()
