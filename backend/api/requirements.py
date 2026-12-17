@@ -3,13 +3,13 @@ import json
 import re
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import select
 from backend.models.engine import get_db
-from backend.models.database import Requirement, Project, ReqStatus, DocumentVersion, uid, now_iso, current_user
+from backend.models.database import Requirement, Project, ReqStatus, uid, now_iso, current_user
 from backend.models.schemas import RequirementCreate, RequirementResponse
 from backend.services.audit_service import audit_service
 from backend.services.ears import validate_criteria
-from backend.api.versions import snapshot
+from backend.api.versions import next_version_number, snapshot
 from backend.services.knowledge_graph import kg
 from backend.services import doc_store
 
@@ -145,13 +145,7 @@ async def update_requirement(
     req.ears_warnings_json = json.dumps(ears_warnings)
 
     # Count existing versions
-    ver_result = await db.execute(
-        select(func.count()).where(
-            DocumentVersion.entity_type == "requirement",
-            DocumentVersion.entity_id == req_id,
-        )
-    )
-    next_version = (ver_result.scalar() or 0) + 1
+    next_version = await next_version_number(db, "requirement", req_id)
 
     await db.commit()
     await db.refresh(req)
