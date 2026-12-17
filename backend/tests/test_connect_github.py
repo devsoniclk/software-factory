@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from backend.api import code_index
+from backend.config.settings import settings
 
 TOKEN = "ghp_exampletoken1234567890"
 
@@ -18,6 +19,7 @@ _real_run = subprocess.run
 def git_calls(tmp_path, monkeypatch):
     """Record git calls; run `remote set-url` for real, pretend clone and pull worked."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(settings, "data_dir", tmp_path / "1024Studio")
     calls = []
     real_run = subprocess.run
 

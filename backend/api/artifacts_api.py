@@ -1,16 +1,34 @@
 """Artifacts API — upload files as agent context (notes, mockups, legacy docs)."""
 import os
-import hashlib
-from typing import Optional
+import re
+from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from backend.models.engine import get_db
-from backend.models.database import Artifact, uid, now_iso
+from backend.config.settings import settings
+from backend.models.database import Artifact, Project, uid
 
 router = APIRouter(prefix="/artifacts", tags=["artifacts"])
 
-ARTIFACTS_DIR = os.path.expanduser("~/1024Studio/artifacts")
+# Notes, mockups and legacy docs are small. Anything bigger was read into
+# memory whole before this cap.
+MAX_ARTIFACT_BYTES = 25 * 1024 * 1024
+_CHUNK = 1024 * 1024
+_SAFE_EXT = re.compile(r"\.[A-Za-z0-9]{1,10}")
+
+
+def artifacts_dir() -> Path:
+    """Where uploads are stored: under STUDIO_HOME like the database."""
+    path = Path(settings.data_dir) / "artifacts"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _storage_ext(filename: str) -> str:
+    """Keep a short alphanumeric extension from the client's file name, nothing else."""
+    ext = os.path.splitext(os.path.basename(filename.replace("\\", "/")))[1]
+    return ext.lower() if _SAFE_EXT.fullmatch(ext) else ""
 
 
 def _artifact_out(a: Artifact) -> dict:
@@ -38,12 +56,21 @@ async def upload_artifact(
     description: str = Form(""),
     db: AsyncSession = Depends(get_db),
 ):
-    os.makedirs(ARTIFACTS_DIR, exist_ok=True)
-    content = await file.read()
+    if not await db.get(Project, project_id):
+        raise HTTPException(404, "Project not found")
+
+    chunks = []
+    size = 0
+    while chunk := await file.read(_CHUNK):
+        size += len(chunk)
+        if size > MAX_ARTIFACT_BYTES:
+            raise HTTPException(413, f"Artifact is larger than {MAX_ARTIFACT_BYTES // (1024 * 1024)} MB")
+        chunks.append(chunk)
+    content = b"".join(chunks)
+
     artifact_id = uid()
-    ext = os.path.splitext(file.filename or "")[1]
-    storage_filename = f"{artifact_id}{ext}"
-    storage_path = os.path.join(ARTIFACTS_DIR, storage_filename)
+    ext = _storage_ext(file.filename or "")
+    storage_path = str(artifacts_dir() / f"{artifact_id}{ext}")
     with open(storage_path, "wb") as f:
         f.write(content)
 
@@ -64,7 +91,15 @@ async def upload_artifact(
         description=description, text_content=text_content,
     )
     db.add(artifact)
-    await db.commit()
+    try:
+        await db.commit()
+    except Exception:
+        # Do not leave a file behind that no row points to
+        try:
+            os.remove(storage_path)
+        except OSError:
+            pass
+        raise
     return _artifact_out(artifact)
 
 
