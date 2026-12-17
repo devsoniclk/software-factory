@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import PlainTextResponse, HTMLResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from backend.config.settings import settings
 from backend.models.engine import get_db
 from backend.models.database import Project, Requirement, Blueprint, WorkOrder
 
@@ -227,14 +228,14 @@ async def export_pdf(project_id: str, db: AsyncSession = Depends(get_db)):
 
 @router.post("/project/{project_id}/git-init")
 async def export_git_init(project_id: str, db: AsyncSession = Depends(get_db)):
-    """Initialize a git repo and commit project docs to ~/1024Studio/exports/<project_name>/."""
+    """Initialize a git repo and commit project docs to <STUDIO_HOME>/1024Studio/exports/<project_name>/."""
     import os, subprocess, tempfile, pathlib
 
     project, reqs, bps, wos = await _fetch_data(project_id, db)
     md = _build_markdown(project, reqs, bps, wos)
 
     safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in project.name)
-    export_dir = pathlib.Path.home() / "1024Studio" / "exports" / safe_name
+    export_dir = pathlib.Path(settings.data_dir) / "exports" / safe_name
     export_dir.mkdir(parents=True, exist_ok=True)
 
     md_path = export_dir / "README.md"

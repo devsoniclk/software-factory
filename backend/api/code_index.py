@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from pydantic import BaseModel, field_validator
+from backend.config.settings import settings
 from backend.models.engine import get_db
 from backend.models.database import Project, Repository, CodeSymbol, uid
 from backend.services.code_index_service import index_repository, search_symbols, answer_code_question
@@ -126,7 +127,7 @@ async def connect_github(
         raise HTTPException(status_code=400, detail="repo_url must look like https://github.com/owner/repo")
     owner, repo_name, _ = match.groups()
 
-    clone_dir = pathlib.Path.home() / "1024Studio" / "repos" / _safe_slug(project.name) / _safe_slug(repo_name)
+    clone_dir = pathlib.Path(settings.data_dir) / "repos" / _safe_slug(project.name) / _safe_slug(repo_name)
     clone_dir.parent.mkdir(parents=True, exist_ok=True)
 
     # The URL never carries the token, so neither .git/config nor the DB does.
