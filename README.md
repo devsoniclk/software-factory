@@ -224,6 +224,14 @@ cargo tauri dev
 
 On first launch the app checks for Ollama, auto starts the sidecar, and downloads a default model if none is present.
 
+**Agent commands**
+
+The agents can run commands in the project through a `run_command` tool, without a shell and with no input. Only Python scripts and `python -m pytest/ruff/mypy/unittest`, `pytest`, `ruff`, `mypy`, Node scripts, `npm test/run/ls/outdated`, read-only file tools (`ls`, `find` without `-exec` or `-delete`, `grep`, `cat`, `head`, `tail`, `wc`) and local `git` subcommands are allowed. `npx`, `python -c`, `node -e`, git network and config commands, and any path outside the project are refused.
+
+**Running behind a reverse proxy**
+
+The rate limiter keys on the address that connects to the backend and ignores `X-Forwarded-For`. If a reverse proxy on the same machine forwards every request, set `STUDIO_TRUSTED_PROXIES=127.0.0.1` (a comma-separated list) so each client gets its own limit.
+
 ---
 
 ## Project Structure

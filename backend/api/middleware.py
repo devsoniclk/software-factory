@@ -3,7 +3,7 @@ import hmac
 import time
 import logging
 from collections import defaultdict
-from typing import Dict, List
+from typing import Dict, Iterable, List, Optional, Set
 
 from fastapi import Request, HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -47,21 +47,40 @@ class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
 
 class InMemoryRateLimiter:
     """
-    Token-bucket rate limiter keyed by client IP.
+    Sliding-window rate limiter keyed by client IP.
     Thread-safe for asyncio (single-threaded event loop).
+
+    X-Forwarded-For is believed only when the direct peer is a trusted proxy
+    (settings.trusted_proxies, empty by default). Otherwise a client could put
+    a new address in the header on every request and never be limited.
     """
 
-    def __init__(self, max_calls: int, window_seconds: float):
+    def __init__(self, max_calls: int, window_seconds: float, trusted_proxies: Optional[Iterable[str]] = None):
         self.max_calls = max_calls
         self.window = window_seconds
+        self._trusted_proxies = None if trusted_proxies is None else set(trusted_proxies)
         self._buckets: Dict[str, List[float]] = defaultdict(list)
 
+    @property
+    def trusted_proxies(self) -> Set[str]:
+        if self._trusted_proxies is not None:
+            return self._trusted_proxies
+        from backend.config.settings import settings
+        return settings.trusted_proxies
+
     def _client_key(self, request: Request) -> str:
-        # Trust X-Forwarded-For only if set — otherwise use direct connection
-        forwarded = request.headers.get("X-Forwarded-For")
-        if forwarded:
-            return forwarded.split(",")[0].strip()
-        return request.client.host if request.client else "unknown"
+        peer = request.client.host if request.client else "unknown"
+        trusted = self.trusted_proxies
+        if peer not in trusted:
+            return peer
+        forwarded = request.headers.get("X-Forwarded-For", "")
+        hops = [h.strip() for h in forwarded.split(",") if h.strip()]
+        # Each proxy appends the address it received the request from, so the
+        # client is the rightmost hop that is not one of our own proxies.
+        for hop in reversed(hops):
+            if hop not in trusted:
+                return hop
+        return peer
 
     def check(self, request: Request) -> None:
         key = self._client_key(request)

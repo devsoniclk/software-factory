@@ -11,10 +11,111 @@ MAX_OUTPUT_BYTES = 32_000
 
 ALLOWED_BINARIES = {
     "python", "python3", "pytest", "ruff", "mypy",
-    "npm", "node", "npx",
+    "npm", "node",
     "ls", "find", "grep", "cat", "head", "tail", "wc",
     "git",
 }
+
+# Each allowed binary can still run arbitrary code or reach outside the
+# project through some of its options, so those are refused per binary.
+# npx is not allowed at all: it downloads and runs packages from the registry.
+_PYTHON_MODULES = {"pytest", "ruff", "mypy", "unittest"}
+_NODE_EVAL_FLAGS = {
+    "-e", "--eval", "-p", "--print", "-i", "--interactive",
+    "-r", "--require", "--import", "--loader", "--experimental-loader",
+}
+_NPM_SUBCOMMANDS = {"test", "t", "run", "run-script", "ls", "list", "outdated"}
+_FIND_ACTIONS = {
+    "-exec", "-execdir", "-ok", "-okdir", "-delete",
+    "-fprint", "-fprint0", "-fprintf", "-fls",
+}
+_GIT_SUBCOMMANDS = {
+    "status", "diff", "log", "show", "branch", "rev-parse", "ls-files",
+    "blame", "grep", "add", "commit", "restore", "stash", "checkout", "switch",
+}
+_GIT_REFUSED_OPTIONS = ("--output", "--upload-pack", "--receive-pack", "--exec", "--open-files-in-pager")
+
+
+class CommandRefused(ValueError):
+    """A command or one of its arguments is outside what the agents may run."""
+
+
+def _looks_like_path(arg: str) -> bool:
+    return arg.startswith(("/", "~", ".")) or "/" in arg
+
+
+def _check_path_arg(arg: str, root: Path) -> None:
+    """Refuse an argument that names a place outside root.
+
+    Only arguments that point at something real are refused (the path or its
+    parent directory exists), so a grep pattern like "/api/v1" still works.
+    """
+    value = arg.split("=", 1)[1] if arg.startswith("-") and "=" in arg else arg
+    if not value or not _looks_like_path(value):
+        return
+    p = Path(os.path.expanduser(value))
+    if not p.is_absolute():
+        p = root / p
+    resolved = p.resolve()
+    try:
+        resolved.relative_to(root)
+        return
+    except ValueError:
+        pass
+    if resolved.exists() or resolved.parent.exists():
+        raise CommandRefused(f"'{arg}' points outside the project")
+
+
+def _check_command(parts: List[str], cwd: Optional[str]) -> None:
+    binary = os.path.basename(parts[0])
+    if binary not in ALLOWED_BINARIES:
+        raise CommandRefused(f"'{binary}' is not in the allowed command list: {sorted(ALLOWED_BINARIES)}")
+    args = parts[1:]
+
+    if binary in ("python", "python3"):
+        if not args:
+            raise CommandRefused("python needs a script or -m module")
+        for i, a in enumerate(args):
+            if a == "-c" or (a.startswith("-c") and not a.startswith("--")):
+                raise CommandRefused("python -c is not allowed; put the code in a file in the project")
+            if a == "-m":
+                module = args[i + 1] if i + 1 < len(args) else ""
+                if module not in _PYTHON_MODULES:
+                    raise CommandRefused(f"python -m is limited to {sorted(_PYTHON_MODULES)}")
+                break
+            if a.startswith("-m"):
+                if a[2:] not in _PYTHON_MODULES:
+                    raise CommandRefused(f"python -m is limited to {sorted(_PYTHON_MODULES)}")
+                break
+            if not a.startswith("-"):
+                break
+    elif binary == "node":
+        if not any(not a.startswith("-") for a in args):
+            raise CommandRefused("node needs a script file")
+        for a in args:
+            if a.split("=", 1)[0] in _NODE_EVAL_FLAGS:
+                raise CommandRefused(f"node {a} is not allowed; put the code in a file in the project")
+    elif binary == "npm":
+        sub = next((a for a in args if not a.startswith("-")), "")
+        if sub not in _NPM_SUBCOMMANDS:
+            raise CommandRefused(f"npm is limited to {sorted(_NPM_SUBCOMMANDS)}")
+    elif binary == "find":
+        for a in args:
+            if a in _FIND_ACTIONS:
+                raise CommandRefused(f"find {a} is not allowed")
+    elif binary == "git":
+        if not args or args[0].startswith("-"):
+            raise CommandRefused("git options before the subcommand are not allowed")
+        if args[0] not in _GIT_SUBCOMMANDS:
+            raise CommandRefused(f"git is limited to {sorted(_GIT_SUBCOMMANDS)}")
+        for a in args[1:]:
+            if a.split("=", 1)[0] in _GIT_REFUSED_OPTIONS:
+                raise CommandRefused(f"git {a} is not allowed")
+
+    if cwd:
+        root = Path(cwd).resolve()
+        for a in args:
+            _check_path_arg(a, root)
 
 
 def _safe_path(path: str, root: str) -> Path:
@@ -90,22 +191,12 @@ async def list_directory(path: str, root: str) -> dict:
     return {"path": str(p), "count": len(items), "items": items}
 
 
-async def run_command(command: str, cwd: Optional[str] = None, timeout: int = 30) -> dict:
-    try:
-        parts = shlex.split(command)
-    except ValueError as e:
-        return {"error": f"Invalid command: {e}"}
-
-    if not parts:
-        return {"error": "Empty command"}
-
-    binary = os.path.basename(parts[0])
-    if binary not in ALLOWED_BINARIES:
-        return {"error": f"'{binary}' is not in the allowed command list: {sorted(ALLOWED_BINARIES)}"}
-
+async def _exec(parts: List[str], cwd: Optional[str], timeout: int) -> dict:
+    """Run parts without a shell, with no stdin, and with bounded output."""
     try:
         proc = await asyncio.create_subprocess_exec(
             *parts,
+            stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=cwd,
@@ -126,8 +217,25 @@ async def run_command(command: str, cwd: Optional[str] = None, timeout: int = 30
         return {"error": str(e)}
 
 
+async def run_command(command: str, cwd: Optional[str] = None, timeout: int = 30) -> dict:
+    try:
+        parts = shlex.split(command)
+    except ValueError as e:
+        return {"error": f"Invalid command: {e}"}
+
+    if not parts:
+        return {"error": "Empty command"}
+
+    try:
+        _check_command(parts, cwd)
+    except CommandRefused as e:
+        return {"error": str(e)}
+
+    return await _exec(parts, cwd, timeout)
+
+
 async def git_status(cwd: str) -> dict:
-    r = await run_command("git status --porcelain", cwd=cwd)
+    r = await _exec(["git", "status", "--porcelain"], cwd, 30)
     if r.get("exit_code") != 0:
         return {"error": r.get("stderr", "git status failed")}
     lines = [l for l in r["stdout"].splitlines() if l.strip()]
@@ -135,21 +243,30 @@ async def git_status(cwd: str) -> dict:
 
 
 async def git_diff(cwd: str, staged: bool = False) -> dict:
-    cmd = "git diff --staged" if staged else "git diff"
-    r = await run_command(cmd, cwd=cwd)
+    parts = ["git", "diff", "--staged"] if staged else ["git", "diff"]
+    r = await _exec(parts, cwd, 30)
     return {"diff": r.get("stdout", ""), "exit_code": r.get("exit_code")}
 
 
 async def git_log(cwd: str, n: int = 10) -> dict:
-    r = await run_command(f"git log --oneline -{n}", cwd=cwd)
+    try:
+        n = max(1, min(int(n), 200))
+    except (TypeError, ValueError):
+        return {"error": "n must be a number"}
+    r = await _exec(["git", "log", "--oneline", f"-{n}"], cwd, 30)
     if r.get("exit_code") != 0:
         return {"error": r.get("stderr")}
     return {"log": r["stdout"].strip()}
 
 
 async def git_add(files: List[str], cwd: str) -> dict:
-    quoted = " ".join(shlex.quote(f) for f in files)
-    r = await run_command(f"git add {quoted}", cwd=cwd)
+    try:
+        for f in files:
+            _safe_path(f, cwd)
+    except PermissionError as e:
+        return {"added": [], "exit_code": -1, "error": str(e)}
+    # "--" keeps a file name such as "--all" from being read as an option.
+    r = await _exec(["git", "add", "--", *files], cwd, 30)
     return {
         "added": files,
         "exit_code": r.get("exit_code"),
@@ -158,7 +275,7 @@ async def git_add(files: List[str], cwd: str) -> dict:
 
 
 async def git_commit(message: str, cwd: str) -> dict:
-    r = await run_command(f"git commit -m {shlex.quote(message)}", cwd=cwd)
+    r = await _exec(["git", "commit", "-m", message], cwd, 30)
     return {
         "stdout": r.get("stdout"),
         "exit_code": r.get("exit_code"),
@@ -172,9 +289,11 @@ async def search_files(pattern: str, path: str, root: str, file_pattern: str = "
         p = _safe_path(path, root)
     except PermissionError as e:
         return {"error": str(e)}
-    r = await run_command(
-        f"grep -r --include={shlex.quote(file_pattern)} -n {shlex.quote(pattern)} {shlex.quote(str(p))}",
-        cwd=str(p),
+    # -e keeps a pattern such as "-f/etc/passwd" from being read as an option.
+    r = await _exec(
+        ["grep", "-r", f"--include={file_pattern}", "-n", "-e", pattern, "--", str(p)],
+        str(p),
+        30,
     )
     lines = r.get("stdout", "").splitlines()[:200]
     return {"matches": lines, "count": len(lines)}
@@ -279,7 +398,7 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "run_command",
-            "description": "Run a shell command. Allowed binaries: python, pytest, ruff, npm, node, ls, find, grep, cat, head, tail, git.",
+            "description": "Run a command in the project (no shell). Allowed: python or python3 with a script or -m pytest/ruff/mypy/unittest, pytest, ruff, mypy, node with a script, npm test/run/ls/outdated, ls, find (no -exec or -delete), grep, cat, head, tail, wc, and git status/diff/log/show/branch/rev-parse/ls-files/blame/grep/add/commit/restore/stash/checkout/switch. Paths must stay inside the project.",
             "parameters": {
                 "type": "object",
                 "properties": {
