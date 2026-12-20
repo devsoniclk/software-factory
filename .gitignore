@@ -44,3 +44,5 @@ __pycache__/
 
 # Python virtualenv used by the test suite
 .venv/
+# Packaging metadata
+*.egg-info/
