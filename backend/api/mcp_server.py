@@ -268,9 +268,16 @@ async def mcp_endpoint(request: Request):
     except Exception:
         return JSONResponse(_err(None, -32700, "Parse error"), status_code=400)
 
+    if not isinstance(body, dict):
+        # Batches are not supported; each request has to be its own object.
+        return JSONResponse(_err(None, -32600, "Invalid Request: expected a JSON-RPC request object"),
+                            status_code=400)
+
     req_id = body.get("id")
     method = body.get("method", "")
-    params = body.get("params", {})
+    params = body.get("params") or {}
+    if not isinstance(params, dict):
+        return JSONResponse(_err(req_id, -32602, "Invalid params: params must be an object"))
 
     log.debug("MCP request: method=%s id=%s", method, req_id)
 
@@ -289,7 +296,9 @@ async def mcp_endpoint(request: Request):
 
     elif method == "tools/call":
         tool_name = params.get("name", "")
-        arguments = params.get("arguments", {})
+        arguments = params.get("arguments") or {}
+        if not isinstance(arguments, dict):
+            return JSONResponse(_err(req_id, -32602, "Invalid params: arguments must be an object"))
 
         try:
             if tool_name == "list_work_orders":

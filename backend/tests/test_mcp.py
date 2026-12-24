@@ -103,3 +103,23 @@ def test_bad_tool_arguments_are_a_tool_error_not_an_internal_error(client, auth)
 def test_list_work_orders_filters_by_a_valid_status(client, auth):
     result = _call(client, auth, "list_work_orders", {"status": "blocked"})
     assert all(wo["status"] == "blocked" for wo in result["work_orders"])
+
+
+def test_malformed_requests_get_json_rpc_errors(client, auth):
+    for payload, status, code in [
+        ([{"jsonrpc": "2.0", "id": 1, "method": "ping"}], 400, -32600),
+        ("ping", 400, -32600),
+        ({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ["list_work_orders"]}, 200, -32602),
+        ({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+          "params": {"name": "list_work_orders", "arguments": "blocked"}}, 200, -32602),
+    ]:
+        response = client.post("/mcp", json=payload, headers=auth)
+        assert response.status_code == status, response.text
+        assert response.json()["error"]["code"] == code
+
+
+def test_arguments_may_be_left_out_or_null(client, auth):
+    for params in [{"name": "list_work_orders"}, {"name": "list_work_orders", "arguments": None}]:
+        response = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                             "params": params}, headers=auth)
+        assert "result" in response.json(), response.text
