@@ -21,6 +21,9 @@ MAX_FEEDBACK_LEN     = 32_000
 MAX_TITLE_LEN        = 500
 MAX_PATH_LEN         = 512
 
+# Any spelling of the delimiter tags defend_prompt wraps user text in
+_DELIMITER_TAG_RE = re.compile(r"<\s*/?\s*user_input\s*>", re.IGNORECASE)
+
 
 def validate_codebase_path(path: Optional[str]) -> Optional[str]:
     """
@@ -85,8 +88,14 @@ def defend_prompt(user_content: str, max_length: int = MAX_DESCRIPTION_LEN) -> s
     trust LLM output for security decisions.
     """
     safe = sanitise_user_text(user_content, max_length)
-    # Remove any attempt to close the delimiter early
-    safe = safe.replace("<user_input>", "").replace("</user_input>", "")
+    # Remove any attempt to close the delimiter early. Repeat until nothing
+    # is left, since removing one tag can join the text around it into
+    # another, as in "</user_</user_input>input>".
+    while True:
+        stripped = _DELIMITER_TAG_RE.sub("", safe)
+        if stripped == safe:
+            break
+        safe = stripped
     return (
         "<user_input>\n"
         + safe
