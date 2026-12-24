@@ -4,11 +4,21 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 from backend.models.engine import get_db
 from backend.models.database import TrackedChange, Requirement, Blueprint, uid, now_iso
 
 router = APIRouter(prefix="/tracked-changes", tags=["tracked_changes"])
+
+# A tracked change replaces one text field. Anything else (ids, project_id,
+# priority, status) would move the entity or store a value its column cannot
+# hold, so only these fields can be changed this way.
+EDITABLE_FIELDS = {
+    "requirement": {"title", "description"},
+    "blueprint": {"name", "description", "dsl_content"},
+}
+_MODELS = {"requirement": Requirement, "blueprint": Blueprint}
+
 
 class ChangeCreate(BaseModel):
     entity_type: str
@@ -18,6 +28,13 @@ class ChangeCreate(BaseModel):
     after_text: str
     change_summary: str = ""
     agent_type: str = "ai"
+
+    @model_validator(mode="after")
+    def _editable_field(self):
+        if self.field not in EDITABLE_FIELDS.get(self.entity_type, set()):
+            allowed = {t: sorted(f) for t, f in EDITABLE_FIELDS.items()}
+            raise ValueError(f"Cannot track changes to {self.entity_type}.{self.field}; editable fields: {allowed}")
+        return self
 
 def _change_out(c: TrackedChange) -> dict:
     return {"id": c.id, "entity_type": c.entity_type, "entity_id": c.entity_id,
@@ -62,20 +79,17 @@ async def accept_change(change_id: str, db: AsyncSession = Depends(get_db)):
     change = await db.get(TrackedChange, change_id)
     if not change:
         raise HTTPException(404, "Change not found")
+    if change.status != "pending":
+        raise HTTPException(409, f"Change is already {change.status}")
+    if change.field not in EDITABLE_FIELDS.get(change.entity_type, set()):
+        raise HTTPException(422, f"Cannot apply a change to {change.entity_type}.{change.field}")
     change.status = "accepted"
     change.resolved_at = now_iso()
 
     # Apply the change to the entity
-    if change.entity_type == "requirement":
-        entity = await db.get(Requirement, change.entity_id)
-        if entity and hasattr(entity, change.field):
-            setattr(entity, change.field, change.after_text)
-    elif change.entity_type == "blueprint":
-        entity = await db.get(Blueprint, change.entity_id)
-        if entity and change.field == "dsl_content":
-            entity.dsl_content = change.after_text
-        elif entity and hasattr(entity, change.field):
-            setattr(entity, change.field, change.after_text)
+    entity = await db.get(_MODELS[change.entity_type], change.entity_id)
+    if entity:
+        setattr(entity, change.field, change.after_text)
 
     await db.commit()
     return _change_out(change)
@@ -85,6 +99,8 @@ async def reject_change(change_id: str, db: AsyncSession = Depends(get_db)):
     change = await db.get(TrackedChange, change_id)
     if not change:
         raise HTTPException(404, "Change not found")
+    if change.status != "pending":
+        raise HTTPException(409, f"Change is already {change.status}")
     change.status = "rejected"
     change.resolved_at = now_iso()
     await db.commit()
