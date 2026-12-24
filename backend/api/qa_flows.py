@@ -7,7 +7,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from backend.models.engine import get_db
 from backend.models.database import QAFlow, Blueprint, Requirement, uid, now_iso
 
@@ -19,6 +19,13 @@ class FlowCreate(BaseModel):
     target_url: str = ""
     description: str = ""
     blueprint_id: Optional[str] = None
+
+
+class FlowUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=500)
+    description: Optional[str] = None
+    target_url: Optional[str] = Field(None, max_length=2000)
+    test_code: Optional[str] = None
 
 
 class GenerateRequest(BaseModel):
@@ -129,13 +136,12 @@ Return ONLY the TypeScript code, no explanation."""
 
 
 @router.patch("/{flow_id}")
-async def update_flow(flow_id: str, body: dict, db: AsyncSession = Depends(get_db)):
+async def update_flow(flow_id: str, body: FlowUpdate, db: AsyncSession = Depends(get_db)):
     flow = await db.get(QAFlow, flow_id)
     if not flow:
         raise HTTPException(404, "Flow not found")
-    for field in ("name", "description", "target_url", "test_code"):
-        if field in body:
-            setattr(flow, field, body[field])
+    for field, value in body.model_dump(exclude_none=True).items():
+        setattr(flow, field, value)
     await db.commit()
     return _flow_out(flow)
 
