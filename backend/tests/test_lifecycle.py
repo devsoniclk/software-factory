@@ -1,0 +1,38 @@
+"""Copying a project keeps its documents and their numbering."""
+
+
+def _create_requirement(client, auth, project_id, title):
+    response = client.post(f"/projects/{project_id}/requirements",
+                           json={"title": title, "description": title}, headers=auth)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _create_blueprint(client, auth, project_id, name):
+    response = client.post(f"/projects/{project_id}/blueprints",
+                           json={"name": name, "description": name, "dsl_content": f"# {name}"},
+                           headers=auth)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _copy(client, auth, project_id, **body):
+    response = client.post(f"/lifecycle/project/{project_id}/copy",
+                           json={"new_name": "Test project copy", **body}, headers=auth)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_new_documents_in_a_copy_do_not_reuse_copied_ids(client, auth, project):
+    originals = [_create_requirement(client, auth, project["id"], t)["req_id"] for t in ("Sign in", "Sign out")]
+    original_bp = _create_blueprint(client, auth, project["id"], "Auth")["bp_id"]
+
+    copy_id = _copy(client, auth, project["id"])["new_project_id"]
+    added = _create_requirement(client, auth, copy_id, "Reset password")["req_id"]
+    added_bp = _create_blueprint(client, auth, copy_id, "Billing")["bp_id"]
+
+    response = client.get(f"/projects/{copy_id}/requirements", headers=auth)
+    req_ids = [r["req_id"] for r in response.json()]
+    assert sorted(req_ids) == sorted(originals + [added])
+    assert len(set(req_ids)) == 3
+    assert added_bp != original_bp
