@@ -2,8 +2,8 @@
 import json
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
-from backend.models.engine import get_db
+from sqlalchemy import delete, select
+from backend.models.engine import engine, get_db
 from backend.models.database import Project, Requirement, Blueprint, WorkOrder, uid, now_iso
 from backend.models.schemas import ProjectCreate, ProjectUpdate, ProjectResponse, ProductOverviewUpdate, GenerateProductOverviewRequest
 from backend.services.audit_service import audit_service
@@ -73,8 +73,18 @@ async def delete_project(project_id: str, db: AsyncSession = Depends(get_db)):
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     data = {"name": project.name, "description": project.description}
-    await db.delete(project)
-    await db.commit()
+    # SQLite only follows the schema's ON DELETE CASCADE rules on a connection
+    # with foreign keys turned on, and the app's connections leave them off.
+    # Delete through such a connection so every table that belongs to the
+    # project (knowledge graph, notifications, repositories, ...) is cleared
+    # with it, not only the ones the ORM relationships know about.
+    async with engine.connect() as conn:
+        await conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+        try:
+            await conn.execute(delete(Project).where(Project.id == project_id))
+            await conn.commit()
+        finally:
+            await conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
     await audit_service.log_delete(db, "project", project_id, data)
     return {"deleted": project_id}
 
