@@ -52,9 +52,6 @@ app = FastAPI(
     redoc_url=None,
 )
 
-# ── Security headers (innermost — applied to every response) ──────────────────
-app.add_middleware(SecurityHeadersMiddleware)
-
 # ── API key authentication (all non-exempt routes) ────────────────────────────
 app.add_middleware(APIKeyAuthMiddleware, api_key=settings.api_key)
 
@@ -85,6 +82,10 @@ app.add_middleware(
 # same-origin with this API, reaches it from 127.0.0.1 and could read the API
 # key. Its requests still carry its own domain in Host, so refuse them here.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
+
+# ── Security headers (outermost — so the 400, 401 and 413 answers that the ────
+# middleware above gives without reaching a route get them as well) ──────────
+app.add_middleware(SecurityHeadersMiddleware)
 
 # ── Routers ───────────────────────────────────────────────────────────────────
 from backend.api.health import router as health_router
