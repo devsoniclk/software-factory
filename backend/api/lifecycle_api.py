@@ -24,11 +24,23 @@ async def copy_project(project_id: str, body: CopyRequest, db: AsyncSession = De
     if not src:
         raise HTTPException(404, "Source project not found")
 
+    # A copy starts out active, even when it is made from an archived project.
+    try:
+        settings = json.loads(src.settings_json or "{}")
+    except ValueError:
+        settings = {}
+    if isinstance(settings, dict):
+        settings.pop("archived", None)
+        settings.pop("archived_at", None)
+        settings_json = json.dumps(settings)
+    else:
+        settings_json = src.settings_json
+
     new_project = Project(
         id=uid(), name=body.new_name,
         description=f"Copy of: {src.description}",
         template=src.template,
-        settings_json=src.settings_json,
+        settings_json=settings_json,
         product_overview_json=src.product_overview_json,
         # The copied documents keep their REQ and BLU ids, so carry the
         # counters over too or the copy's next document reuses one of them.
