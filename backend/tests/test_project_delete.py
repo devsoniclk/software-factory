@@ -22,7 +22,7 @@ def test_deleting_a_project_clears_its_unread_notifications(client, auth, projec
     before = client.get("/notifications/unread-count", headers=auth).json()["count"]
     hook = client.post(
         f"/hooks/project/{pid}",
-        json={"name": "Ping", "event_type": "manual", "action": "notify"},
+        json={"name": "Ping", "event_type": "wo_completed", "action": "notify"},
         headers=auth,
     ).json()
     assert client.post(f"/hooks/{hook['id']}/trigger", headers=auth).status_code == 200
