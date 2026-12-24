@@ -37,3 +37,18 @@ def test_name_is_required(client, auth):
 
 def test_unknown_project_is_404(client, auth):
     assert client.get("/projects/does-not-exist", headers=auth).status_code == 404
+
+
+def test_archived_projects_do_not_shorten_a_page(client, auth):
+    active = client.post("/projects", json={"name": "Active"}, headers=auth).json()
+    for name in ("Archived one", "Archived two"):
+        archived = client.post("/projects", json={"name": name}, headers=auth).json()
+        assert client.post(f"/lifecycle/project/{archived['id']}/archive", headers=auth).status_code == 200
+
+    page = client.get("/projects", params={"limit": 2}, headers=auth).json()
+    assert len(page) == 2
+    assert page[0]["id"] == active["id"]
+    assert not any(p["name"].startswith("Archived") for p in page)
+
+    everything = client.get("/projects", params={"limit": 2, "include_archived": True}, headers=auth).json()
+    assert [p["name"] for p in everything] == ["Archived two", "Archived one"]
