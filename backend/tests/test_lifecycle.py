@@ -161,3 +161,16 @@ def test_a_copy_keeps_the_version_history_of_its_documents(client, auth, project
                json={"title": "Sign in with a passkey", "description": "Sign in"}, headers=auth)
     assert _versions(client, auth, "requirement", copied_req["id"])[0] == (3, "Updated")
     assert _versions(client, auth, "requirement", requirement["id"]) == [(2, "Updated"), (1, "Initial version")]
+
+
+def test_a_copy_of_an_archived_project_is_not_archived(client, auth, project):
+    response = client.post(f"/lifecycle/project/{project['id']}/archive", headers=auth)
+    assert response.status_code == 200, response.text
+
+    copy_id = _copy(client, auth, project["id"])["new_project_id"]
+    status = client.get(f"/lifecycle/project/{copy_id}/status", headers=auth).json()
+    assert status["archived"] is False
+    assert status["archived_at"] is None
+    listed = client.get("/projects", params={"limit": 200}, headers=auth).json()
+    assert copy_id in [p["id"] for p in listed]
+    assert project["id"] not in [p["id"] for p in listed]
