@@ -2,7 +2,7 @@
 import json
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from backend.models.engine import engine, get_db
 from backend.models.database import Project, Requirement, Blueprint, WorkOrder, uid, now_iso
 from backend.models.schemas import ProjectCreate, ProjectUpdate, ProjectResponse, ProductOverviewUpdate, GenerateProductOverviewRequest
@@ -33,13 +33,13 @@ async def list_projects(
     include_archived: bool = Query(False),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(
-        select(Project).order_by(Project.created_at.desc()).offset(skip).limit(limit)
-    )
-    projects = result.scalars().all()
+    q = select(Project)
     if not include_archived:
-        projects = [p for p in projects if not json.loads(p.settings_json or "{}").get("archived")]
-    return projects
+        # Filter before paging: dropping archived projects from a page that
+        # was already cut returned short or empty pages.
+        q = q.where(func.coalesce(func.json_extract(Project.settings_json, "$.archived"), 0) == 0)
+    result = await db.execute(q.order_by(Project.created_at.desc()).offset(skip).limit(limit))
+    return result.scalars().all()
 
 
 @router.get("/{project_id}", response_model=ProjectResponse)
