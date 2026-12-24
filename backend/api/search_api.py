@@ -30,7 +30,7 @@ async def global_search(
     q: str = Query(..., min_length=1),
     project_id: Optional[str] = Query(None),
     types: Optional[str] = Query(None),  # comma-sep: "requirements,blueprints,work_orders,feedback"
-    limit: int = Query(20),
+    limit: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
 ):
     """Full-text search across all document types."""

@@ -17,7 +17,7 @@ def _notif_out(n: Notification) -> dict:
 async def list_notifications(
     project_id: Optional[str] = Query(None),
     unread_only: bool = Query(False),
-    limit: int = Query(50),
+    limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
 ):
     q = select(Notification).order_by(Notification.created_at.desc()).limit(limit)
