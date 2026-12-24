@@ -4,6 +4,7 @@ Falls back to httpx + BeautifulSoup for link extraction when Playwright is not i
 """
 import asyncio
 import base64
+import html
 import json
 import logging
 import re
@@ -40,12 +41,15 @@ async def _screenshot_page_playwright(url: str) -> Optional[str]:
 
 def _placeholder_svg(route: str, title: str) -> str:
     """Generate a placeholder SVG card for a route when no screenshot is available."""
-    label = (title or route)[:40]
+    # The route and title come from the crawled site and the app renders this
+    # SVG as markup, so escape them rather than let a page inject HTML.
+    label = html.escape((title or route)[:40])
+    shown_route = html.escape(route[:40])
     color = "#" + format(abs(hash(route)) % 0xFFFFFF, "06x")
     return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" width="320" height="200">
   <rect width="320" height="200" rx="8" fill="{color}22" stroke="{color}66" stroke-width="1.5"/>
   <rect x="0" y="0" width="320" height="32" rx="8" fill="{color}44"/>
-  <text x="12" y="22" font-family="monospace" font-size="13" fill="{color}dd">{route[:40]}</text>
+  <text x="12" y="22" font-family="monospace" font-size="13" fill="{color}dd">{shown_route}</text>
   <text x="12" y="60" font-family="sans-serif" font-size="11" fill="#555">{label}</text>
   <circle cx="24" cy="120" r="8" fill="{color}88"/>
   <rect x="40" y="114" width="120" height="12" rx="3" fill="{color}44"/>
