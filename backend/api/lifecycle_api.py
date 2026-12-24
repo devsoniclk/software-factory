@@ -28,6 +28,10 @@ async def copy_project(project_id: str, body: CopyRequest, db: AsyncSession = De
         template=src.template,
         settings_json=src.settings_json,
         product_overview_json=src.product_overview_json,
+        # The copied documents keep their REQ and BLU ids, so carry the
+        # counters over too or the copy's next document reuses one of them.
+        req_counter=src.req_counter,
+        bp_counter=src.bp_counter,
     )
     db.add(new_project)
     await db.flush()  # get new_project.id
