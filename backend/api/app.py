@@ -104,6 +104,9 @@ from backend.api.referrals import router as referrals_router
 from backend.api.token_usage import router as token_usage_router
 from backend.api.versions import router as versions_router
 from backend.api.plugins import router as plugins_router
+from backend.api.templates import router as templates_router
+from backend.api.analytics import router as analytics_router
+from backend.api.er_diagram import router as er_diagram_router
 
 app.include_router(health_router)
 app.include_router(projects_router)
@@ -122,6 +125,9 @@ app.include_router(referrals_router)
 app.include_router(token_usage_router)
 app.include_router(versions_router)
 app.include_router(plugins_router)
+app.include_router(templates_router)
+app.include_router(analytics_router)
+app.include_router(er_diagram_router)
 
 from backend.api.code_index import router as code_index_router
 from backend.api.drift import router as drift_router
