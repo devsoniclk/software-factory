@@ -135,13 +135,29 @@ async def flag_counts(entity_type: str = Query(...), entity_ids: str = Query(...
     )
     return {row[0]: row[1] for row in result.all()}
 
+async def _entity_project_id(db: AsyncSession, entity_type: str, entity_id: str) -> Optional[str]:
+    """The project a flagged document belongs to, or None if it cannot be found."""
+    if entity_type == "work_order":
+        result = await db.execute(
+            select(Blueprint.project_id).join(WorkOrder, WorkOrder.blueprint_id == Blueprint.id)
+            .where(WorkOrder.id == entity_id)
+        )
+        return result.scalar_one_or_none()
+    model = {"requirement": Requirement, "blueprint": Blueprint, "feedback": Feedback}.get(entity_type)
+    if model is None:
+        return None
+    entity = await db.get(model, entity_id)
+    return entity.project_id if entity else None
+
 @flag_router.post("")
 async def raise_flag(body: FlagCreate, db: AsyncSession = Depends(get_db)):
     flag = DocumentFlag(id=uid(), entity_type=body.entity_type, entity_id=body.entity_id,
                         reason=body.reason, flag_type=body.flag_type)
     db.add(flag)
-    # Create notification
-    notif = Notification(id=uid(), title=f"Flag raised on {body.entity_type}",
+    # Notify the flagged document's project. A notification without a
+    # project shows up in every project's notification center.
+    notif = Notification(id=uid(), project_id=await _entity_project_id(db, body.entity_type, body.entity_id),
+                         title=f"Flag raised on {body.entity_type}",
                          body=body.reason or f"Flag type: {body.flag_type}",
                          notification_type="flag", entity_type=body.entity_type, entity_id=body.entity_id)
     db.add(notif)
