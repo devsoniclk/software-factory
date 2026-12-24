@@ -89,3 +89,17 @@ def test_the_api_key_bootstrap_refuses_a_foreign_host(client):
 def test_loopback_host_names_are_served(client):
     for host in ("localhost:8099", "127.0.0.1:8099"):
         assert client.get("/health", headers={"Host": host}).status_code == 200
+
+
+def test_responses_from_the_middleware_carry_the_security_headers(client, auth):
+    responses = [
+        client.get("/projects", headers=auth),                                   # 200 from a route
+        client.get("/projects"),                                                 # 401, no API key
+        client.post("/projects", json={"name": "x" * (3 * 1024 * 1024)}, headers=auth),  # 413
+        client.get("/projects", headers={**auth, "Host": "evil.example:8099"}),  # 400, foreign host
+    ]
+    assert [r.status_code for r in responses] == [200, 401, 413, 400]
+    for response in responses:
+        assert response.headers.get("X-Content-Type-Options") == "nosniff", response.status_code
+        assert response.headers.get("X-Frame-Options") == "DENY", response.status_code
+        assert response.headers.get("Cache-Control") == "no-store", response.status_code
