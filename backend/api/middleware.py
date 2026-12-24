@@ -198,7 +198,8 @@ class APIKeyAuthMiddleware(BaseHTTPMiddleware):
                 )
             )
             row = result.scalar_one_or_none()
-            if row:
+            from backend.api.external_keys_api import is_expired
+            if row and not is_expired(row.expires_at):
                 row.last_used_at = __import__('backend.models.database', fromlist=['now_iso']).now_iso()
                 await db.commit()
                 return True
