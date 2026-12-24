@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from backend.models.engine import get_db
-from backend.models.database import WorkOrder, Blueprint, Requirement
+from backend.models.database import WorkOrder, Blueprint, Requirement, ReqStatus, WOStatus
 
 router = APIRouter(prefix="/wo-extras", tags=["wo_extras"])
 
@@ -60,9 +60,9 @@ async def phase_review(project_id: str, db: AsyncSession = Depends(get_db)):
     )
     wos = wos_result.scalars().all()
 
-    req_approved = sum(1 for r in reqs if str(r.status) in ("ReqStatus.approved", "approved"))
-    wo_completed = sum(1 for w in wos if str(w.status) in ("WOStatus.completed", "completed"))
-    wo_blocked = sum(1 for w in wos if str(w.status) in ("WOStatus.blocked", "blocked"))
+    req_approved = sum(1 for r in reqs if r.status == ReqStatus.APPROVED)
+    wo_completed = sum(1 for w in wos if w.status == WOStatus.COMPLETED)
+    wo_blocked = sum(1 for w in wos if w.status == WOStatus.BLOCKED)
 
     prompt = f"""You are a project manager reviewing phase readiness for a software project.
 
@@ -72,10 +72,10 @@ Stats:
 - Work Orders: {len(wos)} total, {wo_completed} completed, {wo_blocked} blocked
 
 Requirements sample:
-{chr(10).join([f"- [{r.req_id or r.id[:8]}] {r.title} ({r.status})" for r in reqs[:8]])}
+{chr(10).join([f"- [{r.req_id or r.id[:8]}] {r.title} ({r.status.value})" for r in reqs[:8]])}
 
 Work order statuses:
-{chr(10).join([f"- {w.id[:8]}: {w.title[:60]} ({w.status})" for w in wos[:10]])}
+{chr(10).join([f"- {w.id[:8]}: {w.title[:60]} ({w.status.value})" for w in wos[:10]])}
 
 Provide a concise phase readiness assessment (3-4 sentences) covering:
 1. Overall readiness score (0-100)
