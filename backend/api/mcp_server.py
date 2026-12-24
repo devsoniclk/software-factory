@@ -11,7 +11,7 @@ import json
 import logging
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from backend.config.settings import settings
 from backend.models.engine import AsyncSessionLocal
 from backend.models.database import WorkOrder, Blueprint, Project, WOStatus
@@ -184,56 +184,63 @@ async def _update_work_order_status(args: dict) -> dict:
 
 
 async def _search_context(args: dict) -> dict:
+    from backend.api.search_api import _contains
+    from backend.models.database import Requirement
+
     query = args.get("query", "").lower()
     project_id = args.get("project_id")
     types = set(args.get("types") or ["requirements", "blueprints", "work_orders"])
+    per_type = 30
 
+    # Filter in SQL: fetching the first rows and matching them in Python
+    # missed every match past those rows.
     results = []
     async with AsyncSessionLocal() as db:
         if "requirements" in types:
-            from backend.models.database import Requirement
-            q = select(Requirement)
+            q = select(Requirement).where(or_(
+                _contains(Requirement.title, query),
+                _contains(Requirement.description, query),
+            ))
             if project_id:
                 q = q.where(Requirement.project_id == project_id)
-            r = await db.execute(q.limit(200))
+            r = await db.execute(q.limit(per_type))
             for req in r.scalars().all():
-                text = f"{req.title} {req.description}".lower()
-                if query in text:
-                    results.append({
-                        "type": "requirement", "id": req.id,
-                        "title": req.title, "description": req.description[:300],
-                        "status": req.status.value if hasattr(req.status, "value") else req.status,
-                    })
+                results.append({
+                    "type": "requirement", "id": req.id,
+                    "title": req.title, "description": req.description[:300],
+                    "status": req.status.value if hasattr(req.status, "value") else req.status,
+                })
 
         if "blueprints" in types:
-            q = select(Blueprint)
+            q = select(Blueprint).where(or_(
+                _contains(Blueprint.name, query),
+                _contains(Blueprint.description, query),
+                _contains(Blueprint.dsl_content, query),
+            ))
             if project_id:
                 q = q.where(Blueprint.project_id == project_id)
-            r = await db.execute(q.limit(100))
+            r = await db.execute(q.limit(per_type))
             for bp in r.scalars().all():
-                text = f"{bp.name} {bp.description} {bp.dsl_content}".lower()
-                if query in text:
-                    results.append({
-                        "type": "blueprint", "id": bp.id,
-                        "title": bp.name, "description": bp.description[:300],
-                        "dsl_excerpt": bp.dsl_content[:500] if bp.dsl_content else "",
-                    })
+                results.append({
+                    "type": "blueprint", "id": bp.id,
+                    "title": bp.name, "description": bp.description[:300],
+                    "dsl_excerpt": bp.dsl_content[:500] if bp.dsl_content else "",
+                })
 
         if "work_orders" in types:
-            q = select(WorkOrder)
+            q = select(WorkOrder).where(or_(
+                _contains(WorkOrder.title, query),
+                _contains(WorkOrder.description, query),
+            ))
             if project_id:
-                bp_result = await db.execute(select(Blueprint).where(Blueprint.project_id == project_id))
-                bp_ids = [bp.id for bp in bp_result.scalars().all()]
-                q = q.where(WorkOrder.blueprint_id.in_(bp_ids))
-            r = await db.execute(q.limit(200))
+                q = q.join(Blueprint, WorkOrder.blueprint_id == Blueprint.id).where(Blueprint.project_id == project_id)
+            r = await db.execute(q.limit(per_type))
             for wo in r.scalars().all():
-                text = f"{wo.title} {wo.description}".lower()
-                if query in text:
-                    results.append({
-                        "type": "work_order", "id": wo.id, "wo_id": wo.wo_id,
-                        "title": wo.title, "description": wo.description[:300],
-                        "status": wo.status.value if hasattr(wo.status, "value") else wo.status,
-                    })
+                results.append({
+                    "type": "work_order", "id": wo.id, "wo_id": wo.wo_id,
+                    "title": wo.title, "description": wo.description[:300],
+                    "status": wo.status.value if hasattr(wo.status, "value") else wo.status,
+                })
 
     return {"query": query, "results": results[:30], "count": len(results)}
 
