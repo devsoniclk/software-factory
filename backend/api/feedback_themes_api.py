@@ -107,19 +107,34 @@ Return ONLY valid JSON, no explanation."""
         theme_data = json.loads(raw)
     except Exception:
         return {"error": "AI returned invalid JSON", "raw": raw[:500]}
+    # Models often wrap the list in an object, or send one theme on its own.
+    if isinstance(theme_data, dict):
+        theme_data = theme_data.get("themes", [theme_data])
+    if not isinstance(theme_data, list):
+        return {"error": "AI returned invalid JSON", "raw": raw[:500]}
 
-    # Resolve partial IDs to full IDs
+    def text(value, default: str, limit: int) -> str:
+        return value.strip()[:limit] if isinstance(value, str) and value.strip() else default
+
+    # Resolve partial IDs to full IDs, keeping only this project's feedback
     id_map = {fb.id[:8]: fb.id for fb in feedbacks}
     created = []
     for td in theme_data:
-        full_ids = [id_map.get(pid[:8], pid) for pid in td.get("feedback_ids", [])]
+        if not isinstance(td, dict):
+            continue
+        prefixes = td.get("feedback_ids")
+        if not isinstance(prefixes, list):
+            prefixes = []
+        full_ids = list(dict.fromkeys(
+            id_map[pid[:8]] for pid in prefixes if isinstance(pid, str) and pid[:8] in id_map
+        ))
         theme = FeedbackTheme(
             id=uid(), project_id=project_id,
-            name=td.get("name", "Theme"),
-            description=td.get("description", ""),
+            name=text(td.get("name"), "Theme", 500),
+            description=text(td.get("description"), "", 10_000),
             feedback_ids_json=json.dumps(full_ids),
             ai_generated=True,
-            color=td.get("color", "#0071E3"),
+            color=text(td.get("color"), "#0071E3", 20),
         )
         db.add(theme)
         created.append(_theme_out(theme))
