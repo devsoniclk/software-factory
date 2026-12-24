@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from pydantic import BaseModel
 from backend.models.engine import get_db
-from backend.models.database import Project, Requirement, Blueprint, WorkOrder, Feedback, uid, now_iso
+from backend.models.database import Project, Requirement, Blueprint, WorkOrder, Feedback, DocumentVersion, uid, now_iso
 from backend.api.blueprints import _parse_and_sync
 from backend.api.requirements import _sync_to_graph
 
@@ -93,6 +93,25 @@ async def copy_project(project_id: str, body: CopyRequest, db: AsyncSession = De
                 ai_output=wo.ai_output, git_commit=wo.git_commit,
             ))
             wo_count += 1
+
+    # Carry each copied document's version history over, so the copy can
+    # still be diffed against earlier versions and its next edit gets the
+    # next version number rather than starting again at 1.
+    for entity_type, id_map in (("requirement", req_id_map), ("blueprint", bp_id_map)):
+        if not id_map:
+            continue
+        versions = (await db.execute(
+            select(DocumentVersion).where(
+                DocumentVersion.entity_type == entity_type,
+                DocumentVersion.entity_id.in_(list(id_map)),
+            )
+        )).scalars().all()
+        for v in versions:
+            db.add(DocumentVersion(
+                id=uid(), entity_type=entity_type, entity_id=id_map[v.entity_id],
+                version_number=v.version_number, content_json=v.content_json,
+                summary=v.summary, created_by=v.created_by, created_at=v.created_at,
+            ))
 
     await db.commit()
     # Graph node ids carry the project id, so the copy's documents get nodes
