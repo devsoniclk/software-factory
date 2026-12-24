@@ -38,8 +38,8 @@ async def dedup_check(project_id: str, threshold: float = Query(0.6), db: AsyncS
             sim = similarity(wo1.title, wo2.title)
             if sim >= threshold:
                 duplicates.append({
-                    "wo1": {"id": wo1.id, "wo_id": wo1.id[:8], "title": wo1.title, "status": str(wo1.status)},
-                    "wo2": {"id": wo2.id, "wo_id": wo2.id[:8], "title": wo2.title, "status": str(wo2.status)},
+                    "wo1": {"id": wo1.id, "wo_id": wo1.wo_id, "title": wo1.title, "status": wo1.status.value},
+                    "wo2": {"id": wo2.id, "wo_id": wo2.wo_id, "title": wo2.title, "status": wo2.status.value},
                     "similarity": round(sim, 2),
                     "merge_suggestion": f"Consider merging '{wo1.title}' and '{wo2.title}' — they cover similar scope.",
                 })

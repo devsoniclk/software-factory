@@ -20,6 +20,11 @@ def _contains(column, q: str):
     return column.ilike(f"%{escaped}%", escape="\\")
 
 
+def _value(status) -> str:
+    """The stored status ("draft"), not the enum's repr ("ReqStatus.DRAFT")."""
+    return status.value if hasattr(status, "value") else status
+
+
 @router.get("")
 async def global_search(
     q: str = Query(..., min_length=1),
@@ -48,7 +53,7 @@ async def global_search(
             results.append({
                 "type": "requirement", "id": r.id, "project_id": r.project_id,
                 "title": r.title, "snippet": r.description[:200],
-                "meta": {"req_id": r.req_id, "status": str(r.status), "priority": r.priority},
+                "meta": {"req_id": r.req_id, "status": _value(r.status), "priority": r.priority},
                 "score": score,
             })
 
@@ -73,20 +78,20 @@ async def global_search(
 
     if "work_orders" in include:
         # WOs don't have project_id directly — join through blueprint
-        wq = select(WorkOrder)
+        wq = select(WorkOrder, Blueprint.project_id).join(Blueprint, WorkOrder.blueprint_id == Blueprint.id)
         if project_id:
-            wq = wq.join(Blueprint, WorkOrder.blueprint_id == Blueprint.id).where(Blueprint.project_id == project_id)
+            wq = wq.where(Blueprint.project_id == project_id)
         wq = wq.where(or_(
             _contains(WorkOrder.title, q),
             _contains(WorkOrder.description, q),
         )).limit(limit)
-        wos = (await db.execute(wq)).scalars().all()
-        for w in wos:
+        rows = (await db.execute(wq)).all()
+        for w, wo_project_id in rows:
             score = (2 if query_lower in w.title.lower() else 0) + (1 if query_lower in w.description.lower() else 0)
             results.append({
-                "type": "work_order", "id": w.id, "project_id": None,
+                "type": "work_order", "id": w.id, "project_id": wo_project_id,
                 "title": w.title, "snippet": w.description[:200],
-                "meta": {"wo_id": w.id[:8], "status": str(w.status)},
+                "meta": {"wo_id": w.wo_id, "status": _value(w.status)},
                 "score": score,
             })
 
