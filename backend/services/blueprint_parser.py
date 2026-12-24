@@ -43,20 +43,27 @@ _MODEL_REF_RE = re.compile(r"`([A-Za-z][A-Za-z0-9_]*)`")
 _ADR_REF_RE = re.compile(r"@([A-Za-z][A-Za-z0-9_]*)")
 
 
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "-", name.strip().lower())
+
+
 def _node_id(project_id: str, node_type: str, name: str) -> str:
-    slug = re.sub(r"[^a-z0-9]", "-", name.strip().lower())
-    return f"{project_id}:{node_type}:{slug}"
+    return f"{project_id}:{node_type}:{_slug(name)}"
 
 
 def _extract_refs(text: str) -> List[Tuple[str, str]]:
-    """Extract (target_id_suffix, relationship) pairs from a text block."""
+    """Extract (target_id_suffix, relationship) pairs from a text block.
+
+    The name is slugged the same way as a declared node's, so #User_Store
+    points at the node declared as "## Component: User_Store".
+    """
     refs = []
     for m in _COMP_REF_RE.finditer(text):
-        refs.append((f"component:{m.group(1).lower()}", "depends_on"))
+        refs.append((f"component:{_slug(m.group(1))}", "depends_on"))
     for m in _MODEL_REF_RE.finditer(text):
-        refs.append((f"model:{m.group(1).lower()}", "uses_model"))
+        refs.append((f"model:{_slug(m.group(1))}", "uses_model"))
     for m in _ADR_REF_RE.finditer(text):
-        refs.append((f"adr:{m.group(1).lower()}", "governed_by"))
+        refs.append((f"adr:{_slug(m.group(1))}", "governed_by"))
     return refs
 
 
