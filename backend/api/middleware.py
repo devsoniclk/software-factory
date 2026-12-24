@@ -46,15 +46,27 @@ class RequestSizeLimitMiddleware:
     Content-Length lets most oversized requests be refused without reading
     them, but a chunked body has no Content-Length, so the bytes that arrive
     are counted as well and the request fails as soon as they pass the limit.
+
+    path_limits maps a path prefix to its own limit, for routes such as file
+    uploads that enforce a larger cap themselves.
     """
 
-    def __init__(self, app, max_bytes: int = 1 * 1024 * 1024):  # 1 MB default
+    def __init__(self, app, max_bytes: int = 1 * 1024 * 1024,  # 1 MB default
+                 path_limits: Optional[Dict[str, int]] = None):
         self.app = app
         self.max_bytes = max_bytes
+        self.path_limits = dict(path_limits or {})
 
-    def _too_large(self) -> JSONResponse:
+    def _limit_for(self, path: str) -> int:
+        for prefix, limit in self.path_limits.items():
+            if path.startswith(prefix):
+                return limit
+        return self.max_bytes
+
+    @staticmethod
+    def _too_large(max_bytes: int) -> JSONResponse:
         return JSONResponse(
-            {"detail": f"Request body too large (max {self.max_bytes // 1024}KB)"},
+            {"detail": f"Request body too large (max {max_bytes // 1024}KB)"},
             status_code=413,
         )
 
@@ -63,9 +75,10 @@ class RequestSizeLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
+        max_bytes = self._limit_for(scope["path"])
         content_length = Headers(scope=scope).get("content-length")
-        if content_length and content_length.isdigit() and int(content_length) > self.max_bytes:
-            await self._too_large()(scope, receive, send)
+        if content_length and content_length.isdigit() and int(content_length) > max_bytes:
+            await self._too_large(max_bytes)(scope, receive, send)
             return
 
         received = 0
@@ -77,9 +90,9 @@ class RequestSizeLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
+                if received > max_bytes:
                     exceeded = True
-                    raise _BodyTooLarge(self.max_bytes)
+                    raise _BodyTooLarge(max_bytes)
             return message
 
         async def guarded_send(message):
@@ -88,7 +101,7 @@ class RequestSizeLimitMiddleware:
                 if exceeded:
                     # A handler caught the error and answered anyway (for
                     # example with its own parse error): answer 413 instead.
-                    raise _BodyTooLarge(self.max_bytes)
+                    raise _BodyTooLarge(max_bytes)
                 response_started = True
             await send(message)
 
@@ -97,7 +110,7 @@ class RequestSizeLimitMiddleware:
         except _BodyTooLarge:
             if response_started:
                 raise
-            await self._too_large()(scope, receive, send)
+            await self._too_large(max_bytes)(scope, receive, send)
 
 
 class InMemoryRateLimiter:

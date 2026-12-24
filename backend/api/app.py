@@ -58,8 +58,15 @@ app.add_middleware(SecurityHeadersMiddleware)
 # ── API key authentication (all non-exempt routes) ────────────────────────────
 app.add_middleware(APIKeyAuthMiddleware, api_key=settings.api_key)
 
-# ── Request body size limit (1 MB; AI endpoints can raise this selectively) ───
-app.add_middleware(RequestSizeLimitMiddleware, max_bytes=2 * 1024 * 1024)
+# ── Request body size limit (2 MB; artifact uploads have their own cap) ───────
+from backend.api.artifacts_api import MAX_ARTIFACT_BYTES
+app.add_middleware(
+    RequestSizeLimitMiddleware,
+    max_bytes=2 * 1024 * 1024,
+    # The upload route stops at MAX_ARTIFACT_BYTES of file data; leave room
+    # for the multipart framing and the description field around it.
+    path_limits={"/artifacts/project/": MAX_ARTIFACT_BYTES + 256 * 1024},
+)
 
 # ── CORS: explicit allowlist only — never use "*" with credentials ────────────
 app.add_middleware(

@@ -75,3 +75,12 @@ def test_delete_removes_the_stored_file(client, auth, upload):
     response = client.delete(f"/artifacts/{artifact['id']}", headers=auth)
     assert response.status_code == 200
     assert not path.exists()
+
+
+def test_upload_larger_than_the_general_body_limit_is_accepted(upload):
+    # Artifacts have their own cap (MAX_ARTIFACT_BYTES); the 2 MB limit for
+    # ordinary JSON bodies must not cut uploads below it.
+    content = b"x" * (3 * 1024 * 1024)
+    response = upload("mockup.txt", content)
+    assert response.status_code == 200, response.text
+    assert response.json()["size_bytes"] == len(content)
