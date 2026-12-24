@@ -6,7 +6,7 @@ from typing import Optional
 from backend.models.engine import get_db
 from backend.models.database import (
     Project, Requirement, Blueprint, WorkOrder, TestCase,
-    Feedback, TokenUsageLog, Notification
+    Feedback, TokenUsageLog, Notification, TestStatus
 )
 
 router = APIRouter(prefix="/reporting", tags=["reporting"])
@@ -25,7 +25,9 @@ async def project_summary(project_id: str, db: AsyncSession = Depends(get_db)):
         wo_by_status[status_key] = wo_by_status.get(status_key, 0) + 1
 
     tests = (await db.execute(select(TestCase).join(Requirement, TestCase.requirement_id == Requirement.id).where(Requirement.project_id == project_id))).scalars().all()
-    test_passed = sum(1 for t in tests if str(t.status) in ("TestStatus.passed", "passed"))
+    # str() of the enum gives "TestStatus.PASSED", which never matched the
+    # strings this used to compare against; compare with the member itself.
+    test_passed = sum(1 for t in tests if t.status == TestStatus.PASSED)
     test_total = len(tests)
 
     feedback_count = (await db.execute(select(func.count()).select_from(Feedback).where(Feedback.project_id == project_id))).scalar() or 0
