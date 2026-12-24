@@ -61,6 +61,13 @@ class KnowledgeGraph:
         await db.execute(text("DELETE FROM kg_nodes WHERE id = :nid"), {"nid": node_id})
         await db.commit()
 
+    async def remove_edge(self, db: AsyncSession, source_id: str, target_id: str, relationship: str) -> None:
+        await db.execute(
+            text("DELETE FROM kg_edges WHERE source_id = :s AND target_id = :t AND relationship = :r"),
+            {"s": source_id, "t": target_id, "r": relationship},
+        )
+        await db.commit()
+
     async def get_graph(self, db: AsyncSession, project_id: str) -> dict:
         """Return full graph for a project as nodes + edges lists."""
         rows = await db.execute(

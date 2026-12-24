@@ -30,6 +30,9 @@ async def _assign_bp_id(db: AsyncSession, project: Project) -> str:
 async def _parse_and_sync(bp: Blueprint, db: AsyncSession) -> None:
     """Parse DSL content and sync nodes/edges to the KG (fire-and-forget safe)."""
     if not bp.dsl_content or not bp.dsl_content.strip():
+        if bp.parsed_nodes_json not in (None, "", "[]"):
+            bp.parsed_nodes_json = "[]"
+            await db.commit()
         return
     try:
         parsed = parse_dsl(bp.dsl_content, bp.project_id, bp.id)
@@ -121,6 +124,8 @@ async def update_blueprint(
         raise HTTPException(status_code=404, detail="Blueprint not found")
 
     before = {"name": bp.name, "version": bp.version, "dsl_content": bp.dsl_content}
+    declared_before = _declared_node_ids(bp)
+    edges_before = _dsl_edges(bp)
 
     bp.name = body.name
     bp.description = body.description
@@ -133,8 +138,10 @@ async def update_blueprint(
     await db.commit()
     await db.refresh(bp)
 
-    # Parse updated DSL
+    # Parse updated DSL, then take out the graph nodes and references the
+    # DSL no longer declares, unless another blueprint still declares them.
     await _parse_and_sync(bp, db)
+    await _prune_graph(db, bp, declared_before, edges_before)
 
     # Version snapshot
     next_version = await next_version_number(db, "blueprint", bp_id)
@@ -279,6 +286,30 @@ async def _node_ids_declared_elsewhere(db: AsyncSession, project_id: str, bp_id:
         select(Blueprint).where(Blueprint.project_id == project_id, Blueprint.id != bp_id)
     )).scalars().all()
     return set().union(*(_declared_node_ids(o) for o in others))
+
+
+def _dsl_edges(bp: Blueprint) -> set:
+    if not bp.dsl_content or not bp.dsl_content.strip():
+        return set()
+    parsed = parse_dsl(bp.dsl_content, bp.project_id, bp.id)
+    return {(e["source_id"], e["target_id"], e["relationship"]) for e in parsed["edges"]}
+
+
+async def _prune_graph(db: AsyncSession, bp: Blueprint, nodes_before: set, edges_before: set) -> None:
+    """Remove what an edit took out of the blueprint's DSL from the graph."""
+    dropped_nodes = nodes_before - _declared_node_ids(bp)
+    dropped_edges = edges_before - _dsl_edges(bp)
+    if not dropped_nodes and not dropped_edges:
+        return
+    others = (await db.execute(
+        select(Blueprint).where(Blueprint.project_id == bp.project_id, Blueprint.id != bp.id)
+    )).scalars().all()
+    dropped_nodes -= set().union(*(_declared_node_ids(o) for o in others))
+    dropped_edges -= set().union(*(_dsl_edges(o) for o in others))
+    for node_id in dropped_nodes:
+        await kg.remove_node(db, node_id)
+    for source_id, target_id, relationship in dropped_edges:
+        await kg.remove_edge(db, source_id, target_id, relationship)
 
 
 @router.delete("/{bp_id}")
