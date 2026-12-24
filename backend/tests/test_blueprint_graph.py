@@ -44,3 +44,32 @@ def test_deleting_a_blueprint_removes_the_nodes_only_it_declares(client, auth, p
     nodes, edges = _graph(client, auth, pid)
     assert nodes == ["component:billing-service", "component:user-store"]
     assert edges == [("component:billing-service", "component:user-store")]
+
+
+def _update(client, auth, pid, bp_id, name, dsl):
+    response = client.put(
+        f"/projects/{pid}/blueprints/{bp_id}",
+        json={"name": name, "description": name, "dsl_content": dsl},
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_editing_a_blueprint_removes_the_nodes_its_dsl_no_longer_declares(client, auth, project):
+    pid = project["id"]
+    auth_bp = _blueprint(client, auth, pid, "Auth", AUTH_DSL + "\n## Component: Session_Cache\n")
+    _blueprint(client, auth, pid, "Billing", BILLING_DSL)
+
+    updated = _update(client, auth, pid, auth_bp, "Auth", "## Component: Auth_Service\n")
+    assert [n["name"] for n in updated["parsed_nodes"]] == ["Auth_Service"]
+
+    nodes, edges = _graph(client, auth, pid)
+    # Session_Cache is gone; User_Store stays because Billing declares it too.
+    assert nodes == ["component:auth-service", "component:billing-service", "component:user-store"]
+    assert edges == [("component:billing-service", "component:user-store")]
+
+    updated = _update(client, auth, pid, auth_bp, "Auth", "")
+    assert updated["parsed_nodes"] == []
+    nodes, _ = _graph(client, auth, pid)
+    assert nodes == ["component:billing-service", "component:user-store"]
