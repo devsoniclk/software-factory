@@ -1,11 +1,12 @@
 """External API keys — user-managed keys for headless automation."""
 import hashlib
 import secrets
+from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from backend.models.engine import get_db
 from backend.models.database import ExternalAPIKey, uid, now_iso
 
@@ -16,6 +17,30 @@ class KeyCreate(BaseModel):
     description: str = ""
     scopes: list = ["read"]
     expires_at: Optional[str] = None
+
+    @field_validator("expires_at")
+    @classmethod
+    def _expiry_is_a_date(cls, value):
+        if value is not None and parse_expiry(value) is None:
+            raise ValueError("expires_at must be an ISO 8601 date or date and time")
+        return value
+
+
+def parse_expiry(value: str) -> Optional[datetime]:
+    """The expiry as an aware datetime (UTC when no offset is given), or None."""
+    try:
+        moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def is_expired(expires_at: Optional[str]) -> bool:
+    """A key whose expiry cannot be read counts as expired."""
+    if not expires_at:
+        return False
+    moment = parse_expiry(expires_at)
+    return moment is None or moment <= datetime.now(timezone.utc)
 
 def _hash_key(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
