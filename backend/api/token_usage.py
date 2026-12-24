@@ -5,7 +5,7 @@ from typing import Optional, List
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, text
+from sqlalchemy import Integer, cast, select, func
 from backend.models.engine import get_db
 from backend.models.database import TokenUsageLog
 from backend.services.token_engine import token_engine, CACHE_TTL, SESSION_WARN_TOKENS, SESSION_BLOCK_TOKENS
@@ -72,7 +72,7 @@ async def usage_history(
             func.sum(TokenUsageLog.completion_tokens).label("completion_tokens"),
             func.sum(TokenUsageLog.tokens_saved).label("tokens_saved"),
             func.count(TokenUsageLog.id).label("calls"),
-            func.sum(func.cast(TokenUsageLog.cache_hit, db.bind.dialect.integer_datatype if hasattr(db.bind, 'dialect') else text("INTEGER"))).label("cache_hits"),
+            func.sum(cast(TokenUsageLog.cache_hit, Integer)).label("cache_hits"),
         )
         .where(
             TokenUsageLog.timestamp >= func.date("now", f"-{days} days")
