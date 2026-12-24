@@ -59,9 +59,31 @@ async def copy_project(project_id: str, body: CopyRequest, db: AsyncSession = De
                 name=bp.name, description=bp.description,
                 dsl_content=bp.dsl_content, decisions_json=bp.decisions_json,
                 components_json=bp.components_json,
+                wo_counter=bp.wo_counter,
             )
             db.add(new_bp)
             bp_id_map[bp.id] = new_bp.id
+
+    wo_count = 0
+    if body.include_work_orders and bp_id_map:
+        wos = (await db.execute(
+            select(WorkOrder).where(WorkOrder.blueprint_id.in_(list(bp_id_map)))
+        )).scalars().all()
+        for wo in wos:
+            # Point the copy at the copied requirements; drop links to
+            # requirements that were not copied.
+            try:
+                linked = json.loads(wo.requirement_ids_json or "[]")
+            except ValueError:
+                linked = []
+            db.add(WorkOrder(
+                id=uid(), blueprint_id=bp_id_map[wo.blueprint_id], wo_id=wo.wo_id,
+                requirement_ids_json=json.dumps([req_id_map[r] for r in linked if r in req_id_map]),
+                title=wo.title, description=wo.description, context_json=wo.context_json,
+                status=wo.status, assigned_to=wo.assigned_to,
+                ai_output=wo.ai_output, git_commit=wo.git_commit,
+            ))
+            wo_count += 1
 
     await db.commit()
     await db.refresh(new_project)
@@ -70,6 +92,7 @@ async def copy_project(project_id: str, body: CopyRequest, db: AsyncSession = De
         "new_project_name": new_project.name,
         "requirements_copied": len(req_id_map),
         "blueprints_copied": len(bp_id_map),
+        "work_orders_copied": wo_count,
     }
 
 
