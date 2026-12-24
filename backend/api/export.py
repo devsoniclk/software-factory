@@ -1,5 +1,7 @@
 """Export router — Markdown, HTML, and PDF (via HTML→PDF)."""
 import json
+import re
+from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import PlainTextResponse, HTMLResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,6 +11,19 @@ from backend.models.engine import get_db
 from backend.models.database import Project, Requirement, Blueprint, WorkOrder
 
 router = APIRouter(prefix="/export", tags=["export"])
+
+
+def _content_disposition(disposition: str, name: str, extension: str) -> str:
+    """A Content-Disposition header value naming the file after the project.
+
+    HTTP headers are Latin-1, so a name in Sinhala, Tamil, Chinese or with an
+    emoji cannot go in a plain filename. Send an ASCII fallback in filename
+    and the real name, percent encoded, in filename* (RFC 6266).
+    """
+    stem = name.replace(" ", "_")
+    fallback = re.sub(r"[^A-Za-z0-9._-]", "_", stem).strip("._") or "project"
+    encoded = quote(f"{stem}.{extension}", safe="")
+    return f"{disposition}; filename=\"{fallback}.{extension}\"; filename*=UTF-8''{encoded}"
 
 
 def _build_markdown(project, requirements, blueprints, work_orders_map) -> str:
@@ -179,11 +194,10 @@ async def _fetch_data(project_id: str, db: AsyncSession):
 async def export_markdown(project_id: str, db: AsyncSession = Depends(get_db)):
     project, reqs, bps, wos = await _fetch_data(project_id, db)
     md = _build_markdown(project, reqs, bps, wos)
-    filename = f"{project.name.replace(' ', '_')}.md"
     return PlainTextResponse(
         content=md,
         media_type="text/markdown",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": _content_disposition("attachment", project.name, "md")},
     )
 
 
@@ -191,10 +205,9 @@ async def export_markdown(project_id: str, db: AsyncSession = Depends(get_db)):
 async def export_html(project_id: str, db: AsyncSession = Depends(get_db)):
     project, reqs, bps, wos = await _fetch_data(project_id, db)
     html = _build_html(project, reqs, bps, wos)
-    filename = f"{project.name.replace(' ', '_')}.html"
     return HTMLResponse(
         content=html,
-        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+        headers={"Content-Disposition": _content_disposition("inline", project.name, "html")},
     )
 
 
@@ -207,11 +220,10 @@ async def export_pdf(project_id: str, db: AsyncSession = Depends(get_db)):
     try:
         from weasyprint import HTML as WP_HTML
         pdf_bytes = WP_HTML(string=html).write_pdf()
-        filename = f"{project.name.replace(' ', '_')}.pdf"
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={"Content-Disposition": _content_disposition("attachment", project.name, "pdf")},
         )
     except ImportError:
         # WeasyPrint not installed — return HTML with print hint
@@ -221,7 +233,7 @@ async def export_pdf(project_id: str, db: AsyncSession = Depends(get_db)):
             content=html_print,
             headers={
                 "X-Export-Note": "WeasyPrint not installed; returning print-ready HTML",
-                "Content-Disposition": f'inline; filename="{project.name}.html"',
+                "Content-Disposition": _content_disposition("inline", project.name, "html"),
             },
         )
 
