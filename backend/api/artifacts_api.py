@@ -2,9 +2,11 @@
 import os
 import re
 from pathlib import Path
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from pydantic import BaseModel
 from backend.models.engine import get_db
 from backend.config.settings import settings
 from backend.models.database import Artifact, Project, uid
@@ -111,15 +113,18 @@ async def get_artifact_text(artifact_id: str, db: AsyncSession = Depends(get_db)
     return {"id": artifact.id, "filename": artifact.filename, "text_content": artifact.text_content}
 
 
+class ArtifactUpdate(BaseModel):
+    description: Optional[str] = None
+    text_content: Optional[str] = None
+
+
 @router.patch("/{artifact_id}")
-async def update_artifact(artifact_id: str, body: dict, db: AsyncSession = Depends(get_db)):
+async def update_artifact(artifact_id: str, body: ArtifactUpdate, db: AsyncSession = Depends(get_db)):
     artifact = await db.get(Artifact, artifact_id)
     if not artifact:
         raise HTTPException(404, "Artifact not found")
-    if "description" in body:
-        artifact.description = body["description"]
-    if "text_content" in body:
-        artifact.text_content = body["text_content"]
+    for field, value in body.model_dump(exclude_none=True).items():
+        setattr(artifact, field, value)
     await db.commit()
     return _artifact_out(artifact)
 

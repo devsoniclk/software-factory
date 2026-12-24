@@ -1,19 +1,42 @@
 """Feedback themes API — group feedback items into themes, AI-groom themes."""
 import json
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from backend.models.engine import get_db
 from backend.models.database import FeedbackTheme, Feedback, uid, now_iso
 
 router = APIRouter(prefix="/feedback-themes", tags=["feedback_themes"])
 
+def _check_feedback_ids(value: Optional[str]) -> Optional[str]:
+    """The theme list reads this back as JSON, so it has to be a list of ids."""
+    if value is None:
+        return value
+    try:
+        ids = json.loads(value)
+    except ValueError:
+        ids = None
+    if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+        raise ValueError("feedback_ids_json must be a JSON list of feedback ids")
+    return value
+
 class ThemeBody(BaseModel):
-    name: str
+    name: str = Field(..., min_length=1, max_length=500)
     description: str = ""
     feedback_ids_json: str = "[]"
-    color: str = "#0071E3"
+    color: str = Field("#0071E3", max_length=20)
+
+    _feedback_ids = field_validator("feedback_ids_json")(_check_feedback_ids)
+
+class ThemeUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=500)
+    description: Optional[str] = None
+    feedback_ids_json: Optional[str] = None
+    color: Optional[str] = Field(None, max_length=20)
+
+    _feedback_ids = field_validator("feedback_ids_json")(_check_feedback_ids)
 
 def _theme_out(t: FeedbackTheme) -> dict:
     return {"id": t.id, "project_id": t.project_id, "name": t.name, "description": t.description,
@@ -35,13 +58,12 @@ async def create_theme(project_id: str, body: ThemeBody, db: AsyncSession = Depe
     return _theme_out(theme)
 
 @router.patch("/{theme_id}")
-async def update_theme(theme_id: str, body: dict, db: AsyncSession = Depends(get_db)):
+async def update_theme(theme_id: str, body: ThemeUpdate, db: AsyncSession = Depends(get_db)):
     theme = await db.get(FeedbackTheme, theme_id)
     if not theme:
         raise HTTPException(404, "Theme not found")
-    for f in ("name", "description", "feedback_ids_json", "color"):
-        if f in body:
-            setattr(theme, f, body[f])
+    for field, value in body.model_dump(exclude_none=True).items():
+        setattr(theme, field, value)
     await db.commit()
     return _theme_out(theme)
 
