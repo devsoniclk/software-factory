@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from backend.models.engine import get_db
 from backend.models.database import ExternalAPIKey, uid, now_iso
 
@@ -24,6 +24,12 @@ class KeyCreate(BaseModel):
         if value is not None and parse_expiry(value) is None:
             raise ValueError("expires_at must be an ISO 8601 date or date and time")
         return value
+
+
+class KeyUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=200)
+    description: Optional[str] = None
+    enabled: Optional[bool] = None
 
 
 def parse_expiry(value: str) -> Optional[datetime]:
@@ -77,16 +83,12 @@ async def create_key(body: KeyCreate, db: AsyncSession = Depends(get_db)):
     return _key_out(key, show_key=True, raw_key=raw)
 
 @router.patch("/{key_id}")
-async def update_key(key_id: str, body: dict, db: AsyncSession = Depends(get_db)):
+async def update_key(key_id: str, body: KeyUpdate, db: AsyncSession = Depends(get_db)):
     key = await db.get(ExternalAPIKey, key_id)
     if not key:
         raise HTTPException(404, "Key not found")
-    if "enabled" in body:
-        key.enabled = body["enabled"]
-    if "name" in body:
-        key.name = body["name"]
-    if "description" in body:
-        key.description = body["description"]
+    for field, value in body.model_dump(exclude_none=True).items():
+        setattr(key, field, value)
     await db.commit()
     return _key_out(key)
 
