@@ -232,5 +232,6 @@ async def delete_requirement(project_id: str, req_id: str, db: AsyncSession = De
     data = {"title": req.title, "req_id": req.req_id}
     await db.delete(req)
     await db.commit()
+    await kg.remove_node(db, req_id)
     await audit_service.log_delete(db, "requirement", req_id, data)
     return {"deleted": req_id}
