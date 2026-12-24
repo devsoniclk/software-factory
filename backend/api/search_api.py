@@ -8,6 +8,18 @@ from backend.models.database import Requirement, Blueprint, WorkOrder, Feedback
 
 router = APIRouter(prefix="/search", tags=["search"])
 
+
+def _contains(column, q: str):
+    """Case insensitive substring match on the literal text of q.
+
+    % and _ are LIKE wildcards, so they are escaped: a search for "user_id"
+    must not also match "user-id" and a search for "_" must not match
+    every row.
+    """
+    escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return column.ilike(f"%{escaped}%", escape="\\")
+
+
 @router.get("")
 async def global_search(
     q: str = Query(..., min_length=1),
@@ -26,9 +38,9 @@ async def global_search(
         if project_id:
             rq = rq.where(Requirement.project_id == project_id)
         rq = rq.where(or_(
-            Requirement.title.ilike(f"%{q}%"),
-            Requirement.description.ilike(f"%{q}%"),
-            Requirement.req_id.ilike(f"%{q}%"),
+            _contains(Requirement.title, q),
+            _contains(Requirement.description, q),
+            _contains(Requirement.req_id, q),
         )).limit(limit)
         reqs = (await db.execute(rq)).scalars().all()
         for r in reqs:
@@ -45,9 +57,9 @@ async def global_search(
         if project_id:
             bq = bq.where(Blueprint.project_id == project_id)
         bq = bq.where(or_(
-            Blueprint.name.ilike(f"%{q}%"),
-            Blueprint.description.ilike(f"%{q}%"),
-            Blueprint.dsl_content.ilike(f"%{q}%"),
+            _contains(Blueprint.name, q),
+            _contains(Blueprint.description, q),
+            _contains(Blueprint.dsl_content, q),
         )).limit(limit)
         bps = (await db.execute(bq)).scalars().all()
         for b in bps:
@@ -65,8 +77,8 @@ async def global_search(
         if project_id:
             wq = wq.join(Blueprint, WorkOrder.blueprint_id == Blueprint.id).where(Blueprint.project_id == project_id)
         wq = wq.where(or_(
-            WorkOrder.title.ilike(f"%{q}%"),
-            WorkOrder.description.ilike(f"%{q}%"),
+            _contains(WorkOrder.title, q),
+            _contains(WorkOrder.description, q),
         )).limit(limit)
         wos = (await db.execute(wq)).scalars().all()
         for w in wos:
@@ -82,7 +94,7 @@ async def global_search(
         fq = select(Feedback)
         if project_id:
             fq = fq.where(Feedback.project_id == project_id)
-        fq = fq.where(Feedback.raw_text.ilike(f"%{q}%")).limit(limit)
+        fq = fq.where(_contains(Feedback.raw_text, q)).limit(limit)
         fbs = (await db.execute(fq)).scalars().all()
         for f in fbs:
             results.append({
