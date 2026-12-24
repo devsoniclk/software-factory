@@ -35,6 +35,19 @@ async def _assign_req_id(db: AsyncSession, project: Project) -> str:
     return f"REQ-{prefix}-{project.req_counter:03d}"
 
 
+async def _sync_to_graph(db: AsyncSession, project_id: str, req: Requirement) -> None:
+    status = req.status.value if isinstance(req.status, ReqStatus) else (req.status or "draft")
+    await kg.sync_entity(
+        db,
+        entity_type="requirement",
+        entity_id=req.id,
+        project_id=project_id,
+        title=f"{req.req_id}: {req.title}",
+        content=req.description,
+        metadata={"req_id": req.req_id, "priority": req.priority, "status": status},
+    )
+
+
 @router.post("", response_model=RequirementResponse)
 async def create_requirement(
     project_id: str,
@@ -75,16 +88,7 @@ async def create_requirement(
         summary="Initial version",
     )
 
-    # Sync to knowledge graph
-    await kg.sync_entity(
-        db,
-        entity_type="requirement",
-        entity_id=req.id,
-        project_id=project_id,
-        title=f"{req_id}: {req.title}",
-        content=req.description,
-        metadata={"req_id": req_id, "priority": req.priority, "status": "draft"},
-    )
+    await _sync_to_graph(db, project_id, req)
 
     await audit_service.log_create(db, "requirement", req.id, {"req_id": req_id, "title": req.title})
     try:
@@ -159,15 +163,7 @@ async def update_requirement(
         summary="Updated",
     )
 
-    await kg.sync_entity(
-        db,
-        entity_type="requirement",
-        entity_id=req.id,
-        project_id=project_id,
-        title=f"{req.req_id}: {req.title}",
-        content=req.description,
-        metadata={"req_id": req.req_id, "priority": req.priority, "status": str(req.status)},
-    )
+    await _sync_to_graph(db, project_id, req)
 
     await audit_service.log_update(db, "requirement", req_id, before, {
         "title": req.title,
@@ -204,6 +200,7 @@ async def update_status(
     req.status = ReqStatus(new_status)
     await db.commit()
     await db.refresh(req)
+    await _sync_to_graph(db, project_id, req)
     await audit_service.log_status_change(db, "requirement", req_id, old_status, new_status)
     return {"id": req.id, "status": req.status.value}
 
