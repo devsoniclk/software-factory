@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from backend.models.engine import get_db
 from backend.models.database import FrictionEvent, WorkOrder, Blueprint, uid, now_iso
 from backend.services.live_assist_service import generate_widget_js, rag_answer
@@ -23,6 +23,18 @@ class EventCreate(BaseModel):
     message: str = ""
     metadata_json: str = "{}"
 
+    @field_validator("metadata_json")
+    @classmethod
+    def _metadata_is_an_object(cls, value: str) -> str:
+        # The event list reads this back as JSON, so it has to be an object.
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            parsed = None
+        if not isinstance(parsed, dict):
+            raise ValueError("metadata_json must be a JSON object")
+        return value
+
 
 class ChatRequest(BaseModel):
     project_id: str
@@ -36,13 +48,17 @@ class PromoteRequest(BaseModel):
 
 
 def _event_out(e: FrictionEvent) -> dict:
+    try:
+        metadata = json.loads(e.metadata_json or "{}")
+    except ValueError:
+        metadata = {}  # stored before the body was checked
     return {
         "id": e.id, "project_id": e.project_id, "session_id": e.session_id,
         "event_type": e.event_type, "severity": e.severity, "page_url": e.page_url,
         "element_selector": e.element_selector, "message": e.message,
         "status": e.status, "promoted_wo_id": e.promoted_wo_id,
         "created_at": e.created_at,
-        "metadata": json.loads(e.metadata_json or "{}"),
+        "metadata": metadata,
     }
 
 
