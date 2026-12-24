@@ -6,6 +6,8 @@ from sqlalchemy import select
 from pydantic import BaseModel
 from backend.models.engine import get_db
 from backend.models.database import Project, Requirement, Blueprint, WorkOrder, Feedback, uid, now_iso
+from backend.api.blueprints import _parse_and_sync
+from backend.api.requirements import _sync_to_graph
 
 router = APIRouter(prefix="/lifecycle", tags=["lifecycle"])
 
@@ -38,6 +40,8 @@ async def copy_project(project_id: str, body: CopyRequest, db: AsyncSession = De
 
     req_id_map = {}
     bp_id_map = {}
+    new_reqs = []
+    new_bps = []
 
     if body.include_requirements:
         reqs = (await db.execute(select(Requirement).where(Requirement.project_id == project_id))).scalars().all()
@@ -46,9 +50,11 @@ async def copy_project(project_id: str, body: CopyRequest, db: AsyncSession = De
                 id=uid(), project_id=new_project.id, req_id=req.req_id,
                 title=req.title, description=req.description, priority=req.priority,
                 status=req.status, acceptance_criteria_json=req.acceptance_criteria_json,
-                ai_generated=req.ai_generated,
+                ears_warnings_json=req.ears_warnings_json,
+                ai_generated=req.ai_generated, created_by=req.created_by,
             )
             db.add(new_req)
+            new_reqs.append(new_req)
             req_id_map[req.id] = new_req.id
 
     if body.include_blueprints:
@@ -59,9 +65,12 @@ async def copy_project(project_id: str, body: CopyRequest, db: AsyncSession = De
                 name=bp.name, description=bp.description,
                 dsl_content=bp.dsl_content, decisions_json=bp.decisions_json,
                 components_json=bp.components_json,
+                constraints_json=bp.constraints_json,
+                version=bp.version,
                 wo_counter=bp.wo_counter,
             )
             db.add(new_bp)
+            new_bps.append(new_bp)
             bp_id_map[bp.id] = new_bp.id
 
     wo_count = 0
@@ -86,6 +95,12 @@ async def copy_project(project_id: str, body: CopyRequest, db: AsyncSession = De
             wo_count += 1
 
     await db.commit()
+    # Graph node ids carry the project id, so the copy's documents get nodes
+    # of their own: the DSL is parsed again for the new project and blueprint.
+    for new_req in new_reqs:
+        await _sync_to_graph(db, new_project.id, new_req)
+    for new_bp in new_bps:
+        await _parse_and_sync(new_bp, db)
     await db.refresh(new_project)
     return {
         "new_project_id": new_project.id,

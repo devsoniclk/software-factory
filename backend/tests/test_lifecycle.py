@@ -73,3 +73,60 @@ def test_work_orders_are_copied_when_asked_and_point_at_the_copied_requirements(
                            json={"title": "Logout button", "description": "Build it"}, headers=auth)
     assert response.status_code == 200, response.text
     assert response.json()["wo_id"] != original["wo_id"]
+
+
+AUTH_DSL = """## Component: Auth_Service
+**Depends on:** #User_Store
+
+## Component: User_Store
+**Technology:** SQLite
+"""
+
+
+def _graph_ids(client, auth, project_id):
+    graph = client.get(f"/knowledge-graph/project/{project_id}", headers=auth).json()
+    return sorted(n["id"] for n in graph["nodes"]), sorted((e["source"], e["target"]) for e in graph["edges"])
+
+
+def test_a_copy_keeps_each_document_whole_and_gets_its_own_graph(client, auth, project):
+    requirement = client.post(
+        f"/projects/{project['id']}/requirements",
+        json={"title": "Sign in", "description": "Sign in",
+              "acceptance_criteria": ["users can sign in"]},
+        headers=auth,
+    ).json()
+    assert requirement["ears_warnings"]
+    response = client.post(f"/projects/{project['id']}/blueprints",
+                           json={"name": "Auth", "description": "Auth", "dsl_content": AUTH_DSL,
+                                 "constraints": ["No third party identity provider"]},
+                           headers=auth)
+    assert response.status_code == 200, response.text
+    original = response.json()
+    response = client.put(f"/projects/{project['id']}/blueprints/{original['id']}",
+                          json={"name": "Auth", "description": "Auth", "dsl_content": AUTH_DSL,
+                                "constraints": ["No third party identity provider"]},
+                          headers=auth)
+    assert response.json()["version"] == 2
+
+    copy_id = _copy(client, auth, project["id"])["new_project_id"]
+
+    (copied_req,) = client.get(f"/projects/{copy_id}/requirements", headers=auth).json()
+    assert copied_req["ears_warnings"] == requirement["ears_warnings"]
+    assert copied_req["created_by"] == requirement["created_by"]
+
+    (copied,) = client.get(f"/projects/{copy_id}/blueprints", headers=auth).json()
+    assert copied["constraints"] == ["No third party identity provider"]
+    assert copied["version"] == 2
+    assert sorted(n["name"] for n in copied["parsed_nodes"]) == ["Auth_Service", "User_Store"]
+    assert all(n["id"].startswith(f"{copy_id}:") for n in copied["parsed_nodes"])
+    assert all(n["blueprint_id"] == copied["id"] for n in copied["parsed_nodes"])
+
+    nodes, edges = _graph_ids(client, auth, copy_id)
+    assert nodes == sorted([f"{copy_id}:component:auth-service", f"{copy_id}:component:user-store",
+                            copied_req["id"]])
+    assert edges == [(f"{copy_id}:component:auth-service", f"{copy_id}:component:user-store")]
+
+    # Deleting the copied blueprint leaves the original project's graph alone.
+    assert client.delete(f"/projects/{copy_id}/blueprints/{copied['id']}", headers=auth).status_code == 200
+    original_nodes, _ = _graph_ids(client, auth, project["id"])
+    assert f"{project['id']}:component:auth-service" in original_nodes
