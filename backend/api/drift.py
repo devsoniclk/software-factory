@@ -6,7 +6,7 @@ from sqlalchemy import select
 from pydantic import BaseModel
 from backend.models.engine import get_db
 from backend.models.database import DriftAlert, now_iso, uid
-from backend.services.drift_service import detect_drift, run_project_drift
+from backend.services.drift_service import _extract_component_names, detect_drift, run_project_drift
 
 router = APIRouter(prefix="/drift", tags=["drift"])
 
@@ -82,7 +82,6 @@ async def runtime_drift_scan(
     db: AsyncSession = Depends(get_db),
 ):
     """Detect runtime drift by comparing simulator screens against blueprint components."""
-    import re as _re
     from sqlalchemy import delete as _delete
     from backend.models.database import SimulatorRun, SimulatorScreen
 
@@ -111,7 +110,7 @@ async def runtime_drift_scan(
     new_alerts = []
     for bp in blueprints:
         dsl = bp.dsl_content or ""
-        component_names = _re.findall(r'^component\s+(\S+)', dsl, _re.MULTILINE)
+        component_names = _extract_component_names(dsl)
         for comp in component_names:
             comp_lower = comp.lower()
             route_match = any(comp_lower in r or r in comp_lower for r in all_routes)

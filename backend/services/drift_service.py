@@ -1,28 +1,28 @@
 """Drift detection: compare blueprint DSL against indexed code symbols."""
 import json
 import logging
-import re
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete
 from backend.models.database import Blueprint, CodeSymbol, DriftAlert, Repository, uid, now_iso
+from backend.services.blueprint_parser import parse_dsl
 
 log = logging.getLogger(__name__)
 
 
+def _declared_names(dsl: str, node_type: str) -> list[str]:
+    """Names of the sections of one type, read the way the blueprint parser reads them."""
+    parsed = parse_dsl(dsl, "", "")
+    return [n["name"] for n in parsed["nodes"] if n["type"] == node_type]
+
+
 def _extract_component_names(dsl: str) -> list[str]:
-    """Extract component names from blueprint DSL."""
-    names = []
-    for m in re.finditer(r'^component\s+(\S+)', dsl, re.MULTILINE):
-        names.append(m.group(1))
-    return names
+    """Extract component names (## Component: Name) from blueprint DSL."""
+    return _declared_names(dsl, "component")
 
 
 def _extract_model_names(dsl: str) -> list[str]:
-    """Extract model names from blueprint DSL."""
-    names = []
-    for m in re.finditer(r'^model\s+(\S+)', dsl, re.MULTILINE):
-        names.append(m.group(1))
-    return names
+    """Extract model names (## Model: Name) from blueprint DSL."""
+    return _declared_names(dsl, "model")
 
 
 def _name_matches(bp_name: str, code_symbols: list) -> list:
