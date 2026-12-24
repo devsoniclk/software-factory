@@ -76,3 +76,30 @@ def test_status_change_through_mcp_is_audited(client, auth, project):
     assert len(updates) == 1
     assert json.loads(updates[0]["after_json"]) == {"ai_output": "Started on the form"}
     assert updates[0]["actor"] == "mcp"
+
+
+def _call_raw(client, auth, name, arguments):
+    response = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+              "params": {"name": name, "arguments": arguments}},
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_bad_tool_arguments_are_a_tool_error_not_an_internal_error(client, auth):
+    for name, arguments, message in [
+        ("list_work_orders", {"status": "done"}, "Unknown status 'done'"),
+        ("search_context", {"query": None}, "query must be a string"),
+    ]:
+        body = _call_raw(client, auth, name, arguments)
+        assert "error" not in body, body
+        assert body["result"]["isError"] is True
+        assert message in json.loads(body["result"]["content"][0]["text"])["error"]
+
+
+def test_list_work_orders_filters_by_a_valid_status(client, auth):
+    result = _call(client, auth, "list_work_orders", {"status": "blocked"})
+    assert all(wo["status"] == "blocked" for wo in result["work_orders"])

@@ -101,6 +101,8 @@ async def _list_work_orders(args: dict) -> dict:
     blueprint_id = args.get("blueprint_id")
     project_id = args.get("project_id")
     status_filter = args.get("status")
+    if status_filter and status_filter not in {s.value for s in WOStatus}:
+        return {"error": f"Unknown status {status_filter!r}. Use one of: {', '.join(s.value for s in WOStatus)}"}
 
     async with AsyncSessionLocal() as db:
         if blueprint_id:
@@ -195,7 +197,10 @@ async def _search_context(args: dict) -> dict:
     from backend.api.search_api import _contains
     from backend.models.database import Requirement
 
-    query = args.get("query", "").lower()
+    query = args.get("query")
+    if not isinstance(query, str):
+        return {"error": "query must be a string"}
+    query = query.lower()
     project_id = args.get("project_id")
     types = set(args.get("types") or ["requirements", "blueprints", "work_orders"])
     per_type = 30
