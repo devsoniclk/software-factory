@@ -15,6 +15,7 @@ from sqlalchemy import or_, select
 from backend.config.settings import settings
 from backend.models.engine import AsyncSessionLocal
 from backend.models.database import WorkOrder, Blueprint, Project, WOStatus
+from backend.services.audit_service import audit_service
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/mcp", tags=["mcp"])
@@ -176,10 +177,17 @@ async def _update_work_order_status(args: dict) -> dict:
         if new_status not in allowed:
             return {"error": f"Invalid transition from '{current}' to '{new_status}'. Allowed: {allowed}"}
 
+        before_output = wo.ai_output
         wo.status = WOStatus(new_status)
         if output:
             wo.ai_output = output
         await db.commit()
+        # Changes made by coding agents belong in the audit trail as much as
+        # those made through the UI, which logs the same two events.
+        await audit_service.log_status_change(db, "work_order", wo.id, current, new_status, actor="mcp")
+        if output:
+            await audit_service.log_update(db, "work_order", wo.id, {"ai_output": before_output},
+                                           {"ai_output": output}, actor="mcp")
         return {"id": wo.id, "wo_id": wo.wo_id, "status": new_status, "success": True}
 
 

@@ -43,3 +43,36 @@ def test_search_context_matches_wildcards_literally(client, auth, project):
     result = _call(client, auth, "search_context",
                    {"query": "USER_ID", "project_id": project["id"], "types": ["requirements"]})
     assert [r["title"] for r in result["results"]] == ["user_id is required"]
+
+
+def test_status_change_through_mcp_is_audited(client, auth, project):
+    response = client.post(
+        f"/projects/{project['id']}/blueprints",
+        json={"name": "Auth", "description": "Auth", "dsl_content": "# Auth"},
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    response = client.post(
+        f"/blueprints/{response.json()['id']}/work-orders",
+        json={"title": "Login form", "description": "Build it"},
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    work_order = response.json()
+
+    result = _call(client, auth, "update_work_order_status",
+                   {"work_order_id": work_order["id"], "new_status": "in_progress",
+                    "output": "Started on the form"})
+    assert result["success"] is True
+
+    response = client.get("/audit", params={"entity_id": work_order["id"]}, headers=auth)
+    assert response.status_code == 200, response.text
+    changes = [e for e in response.json() if e["action"] == "status_change"]
+    assert len(changes) == 1
+    assert json.loads(changes[0]["before_json"]) == {"status": "pending"}
+    assert json.loads(changes[0]["after_json"]) == {"status": "in_progress"}
+    assert changes[0]["actor"] == "mcp"
+    updates = [e for e in response.json() if e["action"] == "update"]
+    assert len(updates) == 1
+    assert json.loads(updates[0]["after_json"]) == {"ai_output": "Started on the form"}
+    assert updates[0]["actor"] == "mcp"
