@@ -22,7 +22,7 @@ def _msg_out(m: AgentChatMessage) -> dict:
             "created_at": m.created_at}
 
 @router.get("/project/{project_id}/history")
-async def get_history(project_id: str, limit: int = Query(50), db: AsyncSession = Depends(get_db)):
+async def get_history(project_id: str, limit: int = Query(50, ge=1, le=200), db: AsyncSession = Depends(get_db)):
     result = await db.execute(
         select(AgentChatMessage).where(AgentChatMessage.project_id == project_id)
         .order_by(AgentChatMessage.created_at.asc()).limit(limit)
