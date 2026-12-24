@@ -6,6 +6,10 @@ from backend.models.engine import get_db
 from backend.models.database import Project, Requirement, Blueprint, WorkOrder, uid, now_iso
 from backend.config.settings import settings
 from backend.seeds.templates import TEMPLATES
+from backend.services.ears import validate_criteria
+from backend.api.versions import snapshot
+from backend.api.requirements import _sync_to_graph
+from backend.api.blueprints import _parse_and_sync
 
 router = APIRouter(prefix="/templates", tags=["templates"])
 
@@ -82,7 +86,7 @@ async def apply_template(template_id: str, body: dict, db: AsyncSession = Depend
             description=req_data.get("description", ""),
             priority=req_data.get("priority", 3),
             acceptance_criteria_json=json.dumps(ac),
-            ears_warnings_json="[]",
+            ears_warnings_json=json.dumps(validate_criteria(ac)),
         )
         db.add(req)
         created_reqs.append(req)
@@ -110,6 +114,25 @@ async def apply_template(template_id: str, body: dict, db: AsyncSession = Depend
         created_bp = bp
 
     await db.commit()
+
+    # Give the template's documents what a hand made one gets: a first
+    # version to diff against and its place in the knowledge graph.
+    for req in created_reqs:
+        await snapshot(
+            db, entity_type="requirement", entity_id=req.id,
+            content={"title": req.title, "description": req.description,
+                     "acceptance_criteria": json.loads(req.acceptance_criteria_json)},
+            version_number=1, summary="Initial version",
+        )
+        await _sync_to_graph(db, project.id, req)
+    if created_bp is not None:
+        await snapshot(
+            db, entity_type="blueprint", entity_id=created_bp.id,
+            content={"name": created_bp.name, "description": created_bp.description,
+                     "dsl_content": created_bp.dsl_content},
+            version_number=1, summary="Initial version",
+        )
+        await _parse_and_sync(created_bp, db)
 
     return {
         "project_id": project.id,
