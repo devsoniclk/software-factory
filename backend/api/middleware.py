@@ -7,6 +7,7 @@ from typing import Dict, Iterable, List, Optional, Set
 
 from fastapi import Request, HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 
 logger = logging.getLogger(__name__)
@@ -28,21 +29,75 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         return response
 
 
-class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
-    """Rejects bodies above a configurable limit before they reach route handlers."""
+class _BodyTooLarge(HTTPException):
+    """Raised from receive() once a body passes the limit.
+
+    It is an HTTPException so that FastAPI, which turns other errors met
+    while reading a body into a 400, answers 413 when a route reads it.
+    """
+
+    def __init__(self, max_bytes: int):
+        super().__init__(status_code=413, detail=f"Request body too large (max {max_bytes // 1024}KB)")
+
+
+class RequestSizeLimitMiddleware:
+    """Rejects bodies above a configurable limit before they reach route handlers.
+
+    Content-Length lets most oversized requests be refused without reading
+    them, but a chunked body has no Content-Length, so the bytes that arrive
+    are counted as well and the request fails as soon as they pass the limit.
+    """
 
     def __init__(self, app, max_bytes: int = 1 * 1024 * 1024):  # 1 MB default
-        super().__init__(app)
+        self.app = app
         self.max_bytes = max_bytes
 
-    async def dispatch(self, request: Request, call_next):
-        content_length = request.headers.get("content-length")
-        if content_length and int(content_length) > self.max_bytes:
-            return JSONResponse(
-                {"detail": f"Request body too large (max {self.max_bytes // 1024}KB)"},
-                status_code=413,
-            )
-        return await call_next(request)
+    def _too_large(self) -> JSONResponse:
+        return JSONResponse(
+            {"detail": f"Request body too large (max {self.max_bytes // 1024}KB)"},
+            status_code=413,
+        )
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        content_length = Headers(scope=scope).get("content-length")
+        if content_length and content_length.isdigit() and int(content_length) > self.max_bytes:
+            await self._too_large()(scope, receive, send)
+            return
+
+        received = 0
+        exceeded = False
+        response_started = False
+
+        async def limited_receive():
+            nonlocal received, exceeded
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    exceeded = True
+                    raise _BodyTooLarge(self.max_bytes)
+            return message
+
+        async def guarded_send(message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                if exceeded:
+                    # A handler caught the error and answered anyway (for
+                    # example with its own parse error): answer 413 instead.
+                    raise _BodyTooLarge(self.max_bytes)
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, guarded_send)
+        except _BodyTooLarge:
+            if response_started:
+                raise
+            await self._too_large()(scope, receive, send)
 
 
 class InMemoryRateLimiter:
