@@ -9,6 +9,40 @@ def test_oversized_body_is_rejected(client, auth):
     assert response.status_code == 413
 
 
+def _padded_ping(padding, size=64 * 1024):
+    """A valid JSON-RPC ping sent in chunks, padded with `padding` spaces."""
+    yield b'{"jsonrpc": "2.0", "id": 1, "method": "ping", "pad": "'
+    sent = 0
+    while sent < padding:
+        n = min(size, padding - sent)
+        sent += n
+        yield b" " * n
+    yield b'"}'
+
+
+def test_oversized_body_without_content_length_is_rejected(client, auth):
+    # A chunked body has no Content-Length header, so the limit has to be
+    # enforced on the bytes that actually arrive.
+    response = client.post(
+        "/mcp",
+        content=_padded_ping(3 * 1024 * 1024),
+        headers={**auth, "Content-Type": "application/json"},
+    )
+    assert "content-length" not in response.request.headers
+    assert response.status_code == 413
+
+
+def test_small_body_without_content_length_is_accepted(client, auth):
+    response = client.post(
+        "/mcp",
+        content=_padded_ping(1024),
+        headers={**auth, "Content-Type": "application/json"},
+    )
+    assert "content-length" not in response.request.headers
+    assert response.status_code == 200
+    assert response.json() == {"jsonrpc": "2.0", "id": 1, "result": {}}
+
+
 def test_cors_preflight_allows_the_dev_frontend(client):
     response = client.options(
         "/projects",
