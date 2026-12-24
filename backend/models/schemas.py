@@ -151,6 +151,11 @@ class WorkOrderCreate(BaseModel):
     requirement_ids: list[str] = []
     context: dict = {}
 
+class WorkOrderOutputUpdate(BaseModel):
+    """Fields left out of the request keep their current value."""
+    ai_output: Optional[str] = None
+    git_commit: Optional[str] = Field(None, max_length=100)
+
 class WorkOrderResponse(BaseModel):
     id: str
     blueprint_id: str
@@ -162,6 +167,7 @@ class WorkOrderResponse(BaseModel):
     status: str
     assigned_to: str
     ai_output: str
+    git_commit: str = ""
     created_at: str
 
     model_config = {"from_attributes": True}
@@ -178,6 +184,7 @@ class WorkOrderResponse(BaseModel):
             d["context"] = _safe_json(ctx_raw, {})
         if hasattr(d.get("status"), "value"):
             d["status"] = d["status"].value
+        d["git_commit"] = d.get("git_commit") or ""
         return d
 
 

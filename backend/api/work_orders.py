@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from backend.models.engine import get_db
 from backend.models.database import WorkOrder, Blueprint, WOStatus, uid, now_iso, current_user
-from backend.models.schemas import WorkOrderCreate, WorkOrderResponse
+from backend.models.schemas import WorkOrderCreate, WorkOrderOutputUpdate, WorkOrderResponse
 from backend.services.audit_service import audit_service
 
 router = APIRouter(prefix="/blueprints/{blueprint_id}/work-orders", tags=["work_orders"])
@@ -112,15 +112,19 @@ async def list_pending_work_orders(
 
 
 @router.patch("/{wo_id}/output", response_model=WorkOrderResponse)
-async def update_work_order_output(blueprint_id: str, wo_id: str, body: dict, db: AsyncSession = Depends(get_db)):
+async def update_work_order_output(blueprint_id: str, wo_id: str, body: WorkOrderOutputUpdate,
+                                   db: AsyncSession = Depends(get_db)):
     wo = await db.get(WorkOrder, wo_id)
     if not wo or wo.blueprint_id != blueprint_id:
         raise HTTPException(status_code=404, detail="Work order not found")
-    before = {"ai_output": wo.ai_output}
-    wo.ai_output = body.get("ai_output", "")
-    if "git_commit" in body:
-        wo.git_commit = body["git_commit"]
+    # Change only the fields sent, so recording a commit keeps the output.
+    changes = {f: v or "" for f, v in body.model_dump(exclude_unset=True).items()}
+    fields = list(changes)
+    before = {f: getattr(wo, f) for f in fields}
+    for f, value in changes.items():
+        setattr(wo, f, value)
     await db.commit()
     await db.refresh(wo)
-    await audit_service.log_update(db, "work_order", wo.id, before, {"ai_output": wo.ai_output})
+    if fields:
+        await audit_service.log_update(db, "work_order", wo.id, before, {f: getattr(wo, f) for f in fields})
     return wo
