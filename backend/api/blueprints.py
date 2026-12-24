@@ -10,6 +10,7 @@ from backend.models.database import Blueprint, Project, uid, now_iso
 from backend.models.schemas import BlueprintCreate, BlueprintResponse
 from backend.services.audit_service import audit_service
 from backend.services.blueprint_parser import parse_dsl, sync_to_kg
+from backend.services.knowledge_graph import kg
 from backend.api.versions import next_version_number, snapshot
 
 router = APIRouter(prefix="/projects/{project_id}/blueprints", tags=["blueprints"])
@@ -265,13 +266,31 @@ async def get_mermaid(project_id: str, bp_id: str, db: AsyncSession = Depends(ge
     return {"blueprint_id": bp_id, "mermaid": "\n".join(lines)}
 
 
+def _declared_node_ids(bp: Blueprint) -> set:
+    try:
+        return {n["id"] for n in json.loads(bp.parsed_nodes_json or "[]")}
+    except (ValueError, TypeError, KeyError):
+        return set()
+
+
+async def _node_ids_declared_elsewhere(db: AsyncSession, project_id: str, bp_id: str) -> set:
+    """Graph nodes that another blueprint of the project also declares."""
+    others = (await db.execute(
+        select(Blueprint).where(Blueprint.project_id == project_id, Blueprint.id != bp_id)
+    )).scalars().all()
+    return set().union(*(_declared_node_ids(o) for o in others))
+
+
 @router.delete("/{bp_id}")
 async def delete_blueprint(project_id: str, bp_id: str, db: AsyncSession = Depends(get_db)):
     bp = await db.get(Blueprint, bp_id)
     if not bp or bp.project_id != project_id:
         raise HTTPException(status_code=404, detail="Blueprint not found")
     data = {"name": bp.name, "bp_id": bp.bp_id}
+    orphaned = _declared_node_ids(bp) - await _node_ids_declared_elsewhere(db, project_id, bp_id)
     await db.delete(bp)
     await db.commit()
+    for node_id in orphaned:
+        await kg.remove_node(db, node_id)
     await audit_service.log_delete(db, "blueprint", bp_id, data)
     return {"deleted": bp_id}
