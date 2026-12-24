@@ -130,3 +130,34 @@ def test_a_copy_keeps_each_document_whole_and_gets_its_own_graph(client, auth, p
     assert client.delete(f"/projects/{copy_id}/blueprints/{copied['id']}", headers=auth).status_code == 200
     original_nodes, _ = _graph_ids(client, auth, project["id"])
     assert f"{project['id']}:component:auth-service" in original_nodes
+
+
+def _versions(client, auth, entity_type, entity_id):
+    response = client.get(f"/versions/{entity_type}/{entity_id}", headers=auth)
+    assert response.status_code == 200, response.text
+    return [(v["version_number"], v["summary"]) for v in response.json()]
+
+
+def test_a_copy_keeps_the_version_history_of_its_documents(client, auth, project):
+    pid = project["id"]
+    requirement = _create_requirement(client, auth, pid, "Sign in")
+    client.put(f"/projects/{pid}/requirements/{requirement['id']}",
+               json={"title": "Sign in with email", "description": "Sign in"}, headers=auth)
+    blueprint = _create_blueprint(client, auth, pid, "Auth")
+
+    copy_id = _copy(client, auth, pid)["new_project_id"]
+    (copied_req,) = client.get(f"/projects/{copy_id}/requirements", headers=auth).json()
+    (copied_bp,) = client.get(f"/projects/{copy_id}/blueprints", headers=auth).json()
+
+    assert _versions(client, auth, "requirement", copied_req["id"]) == [(2, "Updated"), (1, "Initial version")]
+    assert _versions(client, auth, "blueprint", copied_bp["id"]) == [(1, "Initial version")]
+    diff = client.get(f"/versions/requirement/{copied_req['id']}/diff", params={"v1": 1, "v2": 2}, headers=auth)
+    assert diff.status_code == 200, diff.text
+    assert {f["field"]: f["changed"] for f in diff.json()["fields"]}["title"] is True
+
+    # An edit in the copy carries on from the copied history, and the
+    # original's history is left alone.
+    client.put(f"/projects/{copy_id}/requirements/{copied_req['id']}",
+               json={"title": "Sign in with a passkey", "description": "Sign in"}, headers=auth)
+    assert _versions(client, auth, "requirement", copied_req["id"])[0] == (3, "Updated")
+    assert _versions(client, auth, "requirement", requirement["id"]) == [(2, "Updated"), (1, "Initial version")]
