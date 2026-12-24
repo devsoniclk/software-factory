@@ -3,7 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from backend.models.engine import get_db
 from backend.models.database import AgentHook, Notification, uid, now_iso
 
@@ -18,6 +18,13 @@ class HookBody(BaseModel):
     action: str
     config_json: str = "{}"
     enabled: bool = True
+
+class HookUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=200)
+    event_type: Optional[str] = Field(None, min_length=1, max_length=100)
+    action: Optional[str] = Field(None, min_length=1, max_length=100)
+    config_json: Optional[str] = None
+    enabled: Optional[bool] = None
 
 def _hook_out(h: AgentHook) -> dict:
     return {"id": h.id, "project_id": h.project_id, "name": h.name, "event_type": h.event_type,
@@ -38,13 +45,12 @@ async def create_hook(project_id: str, body: HookBody, db: AsyncSession = Depend
     return _hook_out(hook)
 
 @router.patch("/{hook_id}")
-async def update_hook(hook_id: str, body: dict, db: AsyncSession = Depends(get_db)):
+async def update_hook(hook_id: str, body: HookUpdate, db: AsyncSession = Depends(get_db)):
     hook = await db.get(AgentHook, hook_id)
     if not hook:
         raise HTTPException(404, "Hook not found")
-    for f in ("name", "event_type", "action", "config_json", "enabled"):
-        if f in body:
-            setattr(hook, f, body[f])
+    for field, value in body.model_dump(exclude_none=True).items():
+        setattr(hook, field, value)
     await db.commit()
     return _hook_out(hook)
 
